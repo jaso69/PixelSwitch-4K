@@ -1,0 +1,194 @@
+//! The page for recording and broadcasting the program.
+
+use eframe::egui::{self, Color32, ComboBox, RichText, Ui, Vec2};
+use pixelswitch_proto::{Command, RecordConfig, State, TakeState};
+
+use crate::setup::{field, secret};
+use crate::{App, key, theme};
+
+/// What is being written, until «Guardar».
+#[derive(Clone, PartialEq)]
+pub struct Draft {
+    dir: String,
+    server: String,
+    /// Empty: the one there was.
+    key: String,
+    kbps: u32,
+}
+
+const RATES: [(u32, &str); 6] = [(0, "Automática"), (8, "8 Mb/s"), (15, "15 Mb/s"), (25, "25 Mb/s"), (50, "50 Mb/s"), (100, "100 Mb/s")];
+const SERVERS: [(&str, &str); 3] = [("YouTube", "rtmps://a.rtmps.youtube.com/live2"), ("Twitch", "rtmps://live.twitch.tv/app"), ("Facebook", "rtmps://live-api-s.facebook.com:443/rtmp")];
+
+pub fn clock(seconds: u64) -> String {
+    format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
+fn size(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb >= 1000.0 { format!("{:.1} GB", mb / 1000.0) } else { format!("{mb:.0} MB") }
+}
+
+/// Colour and words for how it goes.
+fn status(t: &TakeState, live: &str) -> (Color32, String) {
+    match (t.on, &t.trouble) {
+        _ if t.finishing => (theme::WARN, "cerrando…".into()),
+        (true, Some(why)) => (theme::ERROR, format!("reintentando: {why}")),
+        (true, None) if t.live => (theme::ERROR, format!("{live} {}", clock(t.seconds))),
+        (true, None) => (theme::WARN, "conectando…".into()),
+        (false, Some(why)) => (theme::ERROR, why.clone()),
+        (false, None) => (theme::MUTED, "parada".into()),
+    }
+}
+
+/// In the header, while there is something going on. True: it was clicked.
+pub fn lights(ui: &mut Ui, s: &State) -> bool {
+    let mut clicked = false;
+    for (t, name) in [(&s.stream, "EN DIRECTO"), (&s.record, "REC")] {
+        if !t.on {
+            continue;
+        }
+        let ok = t.live && t.trouble.is_none();
+        let text = if ok { format!("{name} {}", clock(t.seconds)) } else { format!("{name} …") };
+        let button = egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(if ok { theme::RED } else { theme::WARN.gamma_multiply(0.6) });
+        clicked |= ui.add(button).on_hover_text(status(t, "en marcha").1).clicked();
+    }
+    clicked
+}
+
+fn details(ui: &mut Ui, t: &TakeState) {
+    if t.on && t.bytes > 0 {
+        ui.colored_label(theme::MUTED, size(t.bytes));
+    }
+    if t.dropped > 0 {
+        ui.colored_label(theme::WARN, format!("{} fotogramas fuera", t.dropped)).on_hover_text("El codificador, el disco o la red no han dado abasto");
+    }
+}
+
+pub fn page(app: &mut App, ui: &mut Ui) {
+    let Some(s) = app.state.clone() else { return };
+    let saved = Draft { dir: s.record_config.dir.clone().unwrap_or_default(), server: s.stream_server.clone(), key: String::new(), kbps: s.stream_kbps };
+    let mut d = app.take.clone().unwrap_or_else(|| saved.clone());
+    let card = || egui::Frame::new().fill(theme::CARD).corner_radius(8).inner_margin(14);
+
+    card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.heading("Grabación");
+        ui.label(RichText::new("El programa con su sonido, en MP4. Si se va la luz, lo grabado hasta entonces se puede ver.").small().color(theme::MUTED));
+        ui.horizontal(|ui| {
+            let on = s.record.on;
+            if key(ui, Vec2::new(150.0, 48.0), if on { "PARAR" } else { "GRABAR" }, "", on.then_some(theme::RED)).clicked() && !s.record.finishing {
+                app.send(Command::Record { on: !on });
+            }
+            let (color, text) = status(&s.record, "grabando");
+            ui.label(RichText::new(text).size(17.0).color(color));
+            details(ui, &s.record);
+        });
+        if let Some(f) = &s.record.file {
+            ui.horizontal(|ui| {
+                ui.colored_label(theme::MUTED, if s.record.on { "En" } else { "Última:" });
+                ui.add(egui::Label::new(f).truncate()).on_hover_text(f);
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label("Carpeta");
+            field(ui, &mut d.dir, &s.record_dir, 420.0, 4096);
+            if d.dir.trim() != saved.dir && ui.add(egui::Button::new("Guardar").fill(theme::BLUE)).clicked() {
+                app.send(Command::SetRecording { config: RecordConfig { dir: Some(d.dir.trim().into()), mbps: s.record_config.mbps } });
+                d.dir = d.dir.trim().into();
+            }
+            ui.label("Calidad");
+            let mbps = s.record_config.mbps;
+            let mut new = mbps;
+            let shown = RATES.iter().find(|r| r.0 == mbps).map_or_else(|| format!("{mbps} Mb/s"), |r| r.1.into());
+            ComboBox::from_id_salt("calidad").selected_text(shown).show_ui(ui, |ui| {
+                for (n, name) in RATES {
+                    ui.selectable_value(&mut new, n, name);
+                }
+            });
+            if new != mbps {
+                app.send(Command::SetRecording { config: RecordConfig { mbps: new, ..s.record_config.clone() } });
+            }
+            let low = s.record_room < 5_000;
+            ui.colored_label(if low { theme::WARN } else { theme::MUTED }, format!("{} libres", size(s.record_room * 1_000_000)));
+        });
+    });
+    ui.add_space(8.0);
+    card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.heading("Emisión en directo");
+        ui.label(RichText::new("El programa con su sonido, a YouTube, Twitch… (RTMP) o a otro equipo (SRT). Si se corta, se vuelve a conectar sola.").small().color(theme::MUTED));
+        let changed = d.server.trim() != saved.server || !d.key.trim().is_empty() || d.kbps != saved.kbps;
+        ui.horizontal(|ui| {
+            let on = s.stream.on;
+            let press = key(ui, Vec2::new(150.0, 48.0), if on { "PARAR" } else { "EMITIR" }, "", on.then_some(theme::RED)).clicked();
+            if press && !s.stream.finishing {
+                if on {
+                    app.asking_stop = true;
+                } else {
+                    app.send(Command::Stream { on: true });
+                }
+            }
+            if app.asking_stop && on {
+                ui.label("¿Cortar la emisión?");
+                if ui.add(egui::Button::new("Sí, cortar").fill(theme::RED)).clicked() {
+                    app.send(Command::Stream { on: false });
+                    app.asking_stop = false;
+                }
+                if ui.button("No").clicked() {
+                    app.asking_stop = false;
+                }
+            } else {
+                app.asking_stop = false;
+                let (color, text) = status(&s.stream, "en directo");
+                ui.label(RichText::new(text).size(17.0).color(color));
+                details(ui, &s.stream);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Servidor");
+            field(ui, &mut d.server, "rtmps://… o srt://equipo:puerto", 420.0, 1000);
+            for (name, address) in SERVERS {
+                if ui.button(name).clicked() {
+                    d.server = address.into();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Clave");
+            secret(ui, &mut d.key, if s.stream_key { "guardada; escribe otra para cambiarla" } else { "la que da el servicio" }, 420.0, 1000);
+            if s.stream_key && d.key.is_empty() && ui.button("Olvidar").clicked() {
+                app.send(Command::SetStream { server: saved.server.clone(), key: Some(String::new()), kbps: saved.kbps });
+            }
+            ui.label("Calidad");
+            ui.add(egui::DragValue::new(&mut d.kbps).range(500..=50_000).speed(50).suffix(" kb/s"));
+        });
+        if changed {
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new("Guardar").fill(theme::BLUE)).clicked() {
+                    let new = d.key.trim();
+                    app.send(Command::SetStream { server: d.server.trim().into(), key: (!new.is_empty()).then(|| new.into()), kbps: d.kbps });
+                    d = Draft { server: d.server.trim().into(), key: String::new(), ..d.clone() };
+                }
+                if ui.button("Deshacer").clicked() {
+                    d = Draft { dir: d.dir.clone(), ..saved.clone() };
+                }
+                if s.stream.on {
+                    ui.colored_label(theme::WARN, "se aplicará la próxima vez que emitas");
+                }
+            });
+        }
+    });
+    app.take = (d != saved).then_some(d);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_sizes() {
+        assert_eq!(clock(3725), "01:02:05");
+        assert_eq!(size(2_340_000_000), "2.3 GB");
+        assert_eq!(size(12_000_000), "12 MB");
+    }
+}

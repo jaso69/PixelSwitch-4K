@@ -6,6 +6,7 @@ mod motor;
 mod net;
 mod setup;
 mod sound;
+mod take;
 mod theme;
 
 use std::time::{Duration, Instant};
@@ -20,6 +21,7 @@ enum Page {
     Inputs,
     Sound,
     Outputs,
+    Take,
 }
 
 pub struct App {
@@ -35,6 +37,9 @@ pub struct App {
     pub sound_inputs: Vec<SoundDevice>,
     pub sound_outputs: Vec<SoundDevice>,
     pub meters: sound::Meters,
+    pub take: Option<take::Draft>,
+    /// Whether the broadcast is really to be cut.
+    pub asking_stop: bool,
     message: Option<(String, Instant)>,
     page: Page,
     /// The lever goes back and forth, as a real one: which end is the start now.
@@ -98,6 +103,8 @@ fn main() -> anyhow::Result<()> {
                 sound_inputs: Vec::new(),
                 sound_outputs: Vec::new(),
                 meters: Default::default(),
+                take: None,
+                asking_stop: false,
                 message: None,
                 page: Page::Mixer,
                 lever_up: false,
@@ -111,7 +118,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// A lit key, as on a mixer's panel.
-fn key(ui: &mut Ui, size: Vec2, top: &str, bottom: &str, lit: Option<Color32>) -> Response {
+pub fn key(ui: &mut Ui, size: Vec2, top: &str, bottom: &str, lit: Option<Color32>) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let edge = if response.hovered() { theme::ACCENT } else { theme::LINE };
     let fill = lit.unwrap_or(theme::KEY);
@@ -162,10 +169,11 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
+                    self.take = None;
                     if matches!(page, Page::Inputs | Page::Sound) {
                         self.send(Command::Scan);
                     }
@@ -181,6 +189,9 @@ impl App {
                 ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost))
                     .on_hover_text(format!("{}\n{} ms por fotograma, {} el peor", s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
                 sound::small_meter(ui, &self.meters, s.audio.mute);
+                if take::lights(ui, s) {
+                    self.page = Page::Take;
+                }
             });
         });
     }
@@ -201,7 +212,7 @@ impl App {
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing
             && let (Some(motor), Some(s)) = (&self.motor, &self.state)
         {
-            if motor.ours() && !s.outputs.iter().any(|o| o.connected && o.bus.is_some()) {
+            if motor.ours() && !s.record.on && !s.stream.on && !s.outputs.iter().any(|o| o.connected && o.bus.is_some()) {
                 self.send(Command::Quit);
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -216,6 +227,15 @@ impl App {
             ui.set_width(400.0);
             ui.heading("¿Qué hago con la mesa?");
             ui.label("Si la dejas en marcha, las salidas siguen en el aire y al abrir PixelSwitch 4K vuelves a manejarla. Para cerrar una salida desde su monitor: Alt+F4.");
+            let busy = self.state.as_ref().map(|s| (s.record.on, s.stream.on));
+            if let Some((record, stream)) = busy && (record || stream) {
+                let what = match (record, stream) {
+                    (true, true) => "Se está grabando y emitiendo: apagar cierra la grabación y corta la emisión.",
+                    (true, false) => "Se está grabando: apagar cierra la grabación.",
+                    _ => "Se está emitiendo: apagar corta la emisión.",
+                };
+                ui.colored_label(theme::WARN, what);
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let leave = ui.button("Dejarla en marcha").clicked();
@@ -408,6 +428,7 @@ impl eframe::App for App {
                 Page::Inputs => setup::inputs(self, ui),
                 Page::Sound => sound::page(self, ui),
                 Page::Outputs => setup::outputs(self, ui),
+                Page::Take => take::page(self, ui),
             }
         });
     }

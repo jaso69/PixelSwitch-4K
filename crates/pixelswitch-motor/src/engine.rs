@@ -10,16 +10,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, Signal, State, Stats, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, RecordConfig, Signal, State, Stats, multiview};
 use tracing::{error, warn};
 
 use crate::control::{Client, Msg, line};
+use crate::film::Film;
 use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target};
 use crate::input::{Input, lock};
 use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
 use crate::show::{self, Show};
 use crate::sound::{Sound, howls, on_air};
+use crate::take::{self, Take, Where};
 
 /// Size and pace of the live picture for the interfaces.
 const VIEW: (u32, u32) = (960, 540);
@@ -27,6 +29,8 @@ const VIEW_FPS: f64 = 15.0;
 const METER_FPS: f64 = 20.0;
 /// Frames the GPU may have pending: with more, it cannot keep up.
 const PENDING: usize = 3;
+/// A frame that takes this long is worth an explanation in the log.
+const SLOW: Duration = Duration::from_millis(100);
 const SAVE_AFTER: Duration = Duration::from_millis(500);
 
 const RED: [f32; 4] = [0.9, 0.1, 0.1, 1.0];
@@ -46,6 +50,21 @@ struct Shot {
     /// None: still on the GPU.
     ready: Arc<Mutex<Option<bool>>>,
     busy: bool,
+}
+
+/// What each part of a frame has taken.
+struct Laps(Instant, Vec<(&'static str, Duration)>);
+
+impl Laps {
+    fn start() -> Laps {
+        Laps(Instant::now(), Vec::with_capacity(8))
+    }
+
+    fn lap(&mut self, what: &'static str) {
+        let now = Instant::now();
+        self.1.push((what, now - self.0));
+        self.0 = now;
+    }
 }
 
 type Label = (wgpu::BindGroup, u32, u32);
@@ -75,6 +94,12 @@ pub struct Engine {
     sources: Vec<String>,
     casts: Vec<Outgoing>,
     sound: Sound,
+    /// Only while someone wants it: a recording or a broadcast.
+    film: Option<Film>,
+    record: Option<Take>,
+    stream: Option<Take>,
+    /// Megabytes free for recordings.
+    room: u64,
     /// Compressed pictures come back through here.
     pictures: Receiver<(Bus, Arc<str>)>,
     /// To the thread that compresses them: only one, so that they stay in order.
@@ -89,6 +114,8 @@ pub struct Engine {
     last_state: Option<State>,
     /// Nothing more to do.
     over: bool,
+    laps: Laps,
+    explained: Option<Instant>,
 }
 
 impl Engine {
@@ -140,6 +167,10 @@ impl Engine {
             sources: Vec::new(),
             casts: Vec::new(),
             sound,
+            film: None,
+            record: None,
+            stream: None,
+            room: 0,
             pictures,
             packer,
             devices: channel(),
@@ -150,6 +181,8 @@ impl Engine {
             second: Instant::now(),
             last_state: None,
             over: false,
+            laps: Laps::start(),
+            explained: None,
         };
         engine.cast();
         engine
@@ -185,6 +218,9 @@ impl Engine {
                     if self.dirty.is_some() {
                         let _ = self.saver.send(self.show.clone());
                     }
+                    for take in [self.record.take(), self.stream.take()].into_iter().flatten() {
+                        take.finish();
+                    }
                     let Engine { saver, saving, .. } = self;
                     drop(saver);
                     let _ = saving.join();
@@ -196,15 +232,22 @@ impl Engine {
                 (begun, frame) = (Instant::now(), 0);
             }
             let started = Instant::now();
+            self.laps = Laps::start();
             let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+            self.laps.lap("gpu");
             self.show.mixer.step((format.fps.1 as f64 / format.fps.0 as f64) as f32);
             if self.pending.load(Ordering::Acquire) >= PENDING {
                 self.stats.lost += 1;
             } else {
-                self.draw(frame);
+                self.draw(frame, begun + period(format, frame));
             }
             self.times.push(started.elapsed());
             self.report(frame);
+            self.laps.lap("avisos");
+            if started.elapsed() > SLOW && self.explained.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+                self.explained = Some(Instant::now());
+                warn!("fotograma lento ({:.0?}): {:.1?}", started.elapsed(), self.laps.1);
+            }
 
             // From the beginning and not from the last frame: errors do not add up.
             frame += 1;
@@ -230,7 +273,8 @@ impl Engine {
         }
     }
 
-    fn draw(&mut self, frame: u64) {
+    /// `at`: when this frame is due.
+    fn draw(&mut self, frame: u64, at: Instant) {
         let gpu = self.gpu.clone();
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         for (i, s) in self.slots.iter_mut().enumerate() {
@@ -246,21 +290,30 @@ impl Engine {
                 }
             }
         }
+        self.laps.lap("entradas");
         let m = &self.show.mixer;
         self.sound.air(on_air(m.program, m.preview, m.position, m.ftb_level));
         let (from, to) = (m.program - 1, m.preview - 1);
         self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
         self.draw_multiview(&mut enc);
         self.start_shots(&mut enc, frame);
+        self.laps.lap("mezcla");
         let mut casts = std::mem::take(&mut self.casts);
         for c in &mut casts {
             c.copy(&mut enc, self.target(c.bus));
         }
+        if let Some(f) = &mut self.film {
+            f.copy(&gpu, &mut enc, at);
+        }
         gpu.queue.submit([enc.finish()]);
+        if let Some(f) = &mut self.film {
+            f.submitted();
+        }
         for c in &mut casts {
             c.submitted();
         }
         self.casts = casts;
+        self.laps.lap("envio");
         self.read_shots();
         self.pending.fetch_add(1, Ordering::AcqRel);
         let pending = self.pending.clone();
@@ -401,7 +454,12 @@ impl Engine {
             self.times.clear();
             self.made = 0;
             self.second = Instant::now();
+            self.room = take::room(&self.record_dir()).unwrap_or_default();
             self.sources = self.finder.as_ref().map(Finder::sources).unwrap_or_default();
+        }
+        // What is over leaves its last state to be seen, but no longer needs the picture.
+        if self.film.is_some() && [&self.record, &self.stream].into_iter().all(|t| t.as_ref().is_none_or(Take::over)) {
+            self.film = None;
         }
         while let Ok((bus, text)) = self.pictures.try_recv() {
             self.clients.retain(|_, c| c.view != Some(bus) || !c.free() || c.send(text.clone()));
@@ -463,6 +521,14 @@ impl Engine {
             outputs,
             ndi: self.finder.is_some().then(|| self.sources.clone()),
             ndi_outputs: self.show.ndi.clone(),
+            record: self.record.as_ref().map(Take::state).unwrap_or_default(),
+            record_config: self.show.record.clone(),
+            record_dir: self.record_dir().display().to_string(),
+            record_room: self.room,
+            stream: self.stream.as_ref().map(Take::state).unwrap_or_default(),
+            stream_server: self.show.stream.server.clone(),
+            stream_key: !self.show.stream.key.is_empty(),
+            stream_kbps: self.show.stream.kbps,
             audio: self.show.audio.clone(),
             audio_trouble: self.sound.trouble(),
             stats: self.stats.clone(),
@@ -492,7 +558,7 @@ impl Engine {
                     (self.outputs)(self.show.outputs.clone());
                 }
                 // Nothing left to see and nobody at the controls: it would go on unnoticed.
-                self.over = self.clients.is_empty() && self.show.outputs.is_empty() && self.show.ndi.is_empty();
+                self.over = self.clients.is_empty() && self.show.outputs.is_empty() && self.show.ndi.is_empty() && self.film.is_none();
             }
             Msg::Bad(id, message) => self.tell(id, &Event::Error { message }),
             Msg::Order(id, order) => {
@@ -575,7 +641,43 @@ impl Engine {
                     c.meters = on;
                 }
             }
+            Command::Record { on } => {
+                let to = Where::File(self.record_dir(), self.show.record.mbps);
+                let mut take = self.record.take();
+                let done = self.roll(&mut take, on, to);
+                self.record = take;
+                done?;
+            }
+            Command::Stream { on } => {
+                let s = &self.show.stream;
+                if on && s.server.is_empty() {
+                    return Err("falta la dirección del servidor de emisión".into());
+                }
+                let to = Where::Net(s.url(), s.key.clone(), s.kbps);
+                let mut take = self.stream.take();
+                let done = self.roll(&mut take, on, to);
+                self.stream = take;
+                done?;
+            }
+            Command::SetRecording { config } => {
+                let dir = config.dir.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+                if dir.as_ref().is_some_and(|d| !d.starts_with('/')) {
+                    return Err("la carpeta tiene que ir con la ruta completa".into());
+                }
+                self.show.record = RecordConfig { dir, mbps: config.mbps.min(200) };
+                self.room = take::room(&self.record_dir()).unwrap_or_default();
+            }
+            Command::SetStream { server, key, kbps } => {
+                let s = &mut self.show.stream;
+                (s.server, s.kbps) = (server.trim().into(), kbps.clamp(500, 50_000));
+                if let Some(key) = key {
+                    s.key = key.trim().into();
+                }
+            }
             Command::SetFormat { format } => {
+                if format != self.show.format && self.film.is_some() {
+                    return Err("no se puede cambiar el formato mientras se graba o se emite".into());
+                }
                 if !format.valid() {
                     return Err("formato no válido".into());
                 }
@@ -598,6 +700,23 @@ impl Engine {
                     c.view = bus;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn record_dir(&self) -> PathBuf {
+        self.show.record.dir.as_ref().map_or_else(take::default_dir, PathBuf::from)
+    }
+
+    fn roll(&mut self, take: &mut Option<Take>, on: bool, to: Where) -> Result<(), String> {
+        match (take.as_ref().filter(|t| !t.over()), on) {
+            (Some(t), false) => t.stop(),
+            (Some(t), true) if t.state().finishing => return Err("la anterior todavía se está cerrando".into()),
+            (None, true) => {
+                let film = self.film.get_or_insert_with(|| Film::start(&self.gpu, &self.program, self.show.format));
+                *take = Some(Take::start(to, self.show.format, film.reel(), self.sound.tap()));
+            }
+            _ => {}
         }
         Ok(())
     }

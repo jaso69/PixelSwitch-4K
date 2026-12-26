@@ -2394,7 +2394,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pixelswitch-hw"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gstreamer",
@@ -2403,10 +2403,11 @@ dependencies = [
 
 [[package]]
 name = "pixelswitch-motor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
+ "ash",
  "base64",
  "clap",
  "epaint_default_fonts",
@@ -2420,6 +2421,7 @@ dependencies = [
  "pixelswitch-hw",
  "pixelswitch-proto",
  "pollster",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "tracing",
@@ -2430,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "pixelswitch-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2438,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "pixelswitch-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64",

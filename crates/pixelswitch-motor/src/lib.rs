@@ -4,6 +4,7 @@
 mod control;
 mod engine;
 mod feed;
+mod film;
 mod gpu;
 mod input;
 mod mixer;
@@ -11,6 +12,8 @@ mod ndi;
 mod output;
 mod show;
 mod sound;
+mod take;
+mod upload;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;

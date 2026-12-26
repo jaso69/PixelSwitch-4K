@@ -258,6 +258,33 @@ pub struct Stats {
     pub gpu: String,
 }
 
+/// How a recording or a broadcast is going.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TakeState {
+    /// Asked for; it may be failing and trying again.
+    pub on: bool,
+    /// Really recording, or received at the other end.
+    pub live: bool,
+    /// Being closed.
+    pub finishing: bool,
+    pub seconds: u64,
+    pub bytes: u64,
+    /// Frames left out because the encoder, the disk or the network did not keep up.
+    pub dropped: u64,
+    pub file: Option<String>,
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecordConfig {
+    /// Folder; None: the user's videos.
+    pub dir: Option<String>,
+    /// Mb/s; 0: what suits the format.
+    pub mbps: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub version: String,
@@ -281,6 +308,24 @@ pub struct State {
     /// The buses sent by NDI.
     #[serde(default)]
     pub ndi_outputs: Vec<Bus>,
+    #[serde(default)]
+    pub record: TakeState,
+    #[serde(default)]
+    pub record_config: RecordConfig,
+    /// Where recordings go, and the megabytes free there.
+    #[serde(default)]
+    pub record_dir: String,
+    #[serde(default)]
+    pub record_room: u64,
+    #[serde(default)]
+    pub stream: TakeState,
+    #[serde(default)]
+    pub stream_server: String,
+    /// There is a key kept.
+    #[serde(default)]
+    pub stream_key: bool,
+    #[serde(default)]
+    pub stream_kbps: u32,
     #[serde(default)]
     pub audio: Audio,
     /// Sound devices that do not work, and why.
@@ -313,6 +358,13 @@ pub enum Command {
     SetSoundOutput { device: String, on: bool },
     /// Sound levels for this connection, in `levels`.
     Meters { on: bool },
+    /// Starts or ends recording the program.
+    Record { on: bool },
+    SetRecording { #[serde(flatten)] config: RecordConfig },
+    /// Starts or ends broadcasting the program.
+    Stream { on: bool },
+    /// `key` is not given back in the state; None: the one there was.
+    SetStream { server: String, #[serde(default)] key: Option<String>, kbps: u32 },
     SetFormat { format: Format },
     /// Looks for capture cards and sound devices; answered with `devices`.
     Scan,

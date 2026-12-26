@@ -13,6 +13,7 @@ use tracing::{error, info};
 use wgpu::util::DeviceExt;
 
 use crate::input::{Frame, lock};
+use crate::upload::Uploads;
 
 /// The buses' own format. Not sRGB: the values of the video go through as they are.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -29,6 +30,8 @@ pub struct Gpu {
     sampler: wgpu::Sampler,
     convert: wgpu::RenderPipeline,
     mix: wgpu::RenderPipeline,
+    luma: wgpu::RenderPipeline,
+    chroma: wgpu::RenderPipeline,
     /// One for each format of the monitors.
     paint: Mutex<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
     none: wgpu::TextureView,
@@ -42,6 +45,25 @@ pub struct Target {
     pub view: wgpu::TextureView,
     /// To paint it on another.
     pub bind: wgpu::BindGroup,
+}
+
+/// A picture as NV12: light, and colour at half the size.
+pub struct Planes {
+    pub luma: wgpu::Texture,
+    pub chroma: wgpu::Texture,
+    bind: wgpu::BindGroup,
+}
+
+impl Planes {
+    pub fn draw(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder) {
+        for (texture, pipeline) in [(&self.luma, &gpu.luma), (&self.chroma, &gpu.chroma)] {
+            let view = texture.create_view(&Default::default());
+            let mut pass = pass(enc, &view);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &self.bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
 }
 
 /// A picture in its place: x, y, width and height as fractions of the target.
@@ -97,11 +119,13 @@ impl Gpu {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let convert = pipeline(&device, &shader, &pipeline_layout, "convert", FORMAT);
         let mix = pipeline(&device, &shader, &pipeline_layout, "mixer", FORMAT);
+        let luma = pipeline(&device, &shader, &pipeline_layout, "luma", wgpu::TextureFormat::R8Unorm);
+        let chroma = pipeline(&device, &shader, &pipeline_layout, "chroma", wgpu::TextureFormat::Rg8Unorm);
         let white = device.create_texture_with_data(&queue, &descriptor(1, 1, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING), Default::default(), &[255; 4]);
         let none = white.create_view(&Default::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: false });
         let white = bind(&device, &layout, &sampler, &none, &none, &params);
-        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, paint: Mutex::default(), none, white, device, queue })
+        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, paint: Mutex::default(), none, white, device, queue })
     }
 
     pub fn texture(&self, width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -126,6 +150,20 @@ impl Gpu {
         drop(pass(&mut enc, &view));
         self.queue.submit([enc.finish()]);
         Target { texture, view, bind }
+    }
+
+    /// To give `picture` as video.
+    pub fn planes(&self, picture: &Target) -> Planes {
+        use wgpu::TextureUsages as U;
+        let (w, h) = (picture.texture.width(), picture.texture.height());
+        let make = |w, h, f| self.texture(w, h, f, U::RENDER_ATTACHMENT | U::COPY_SRC);
+        let params = self.params();
+        self.queue.write_buffer(&params, 0, &bytes(&[0.5 / w as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+        Planes {
+            luma: make(w, h, wgpu::TextureFormat::R8Unorm),
+            chroma: make(w / 2, h / 2, wgpu::TextureFormat::Rg8Unorm),
+            bind: self.bind(&picture.view, &self.none, &params),
+        }
     }
 
     /// Text in white over nothing, and its size in pixels.
@@ -273,18 +311,19 @@ pub struct Picture {
     params: wgpu::Buffer,
     /// Size, NV12 or not, and its textures.
     came: Option<((u32, u32, bool), Vec<wgpu::Texture>, wgpu::BindGroup)>,
+    uploads: Uploads,
 }
 
 impl Picture {
     pub fn new(gpu: &Gpu, width: u32, height: u32) -> Picture {
-        Picture { target: gpu.target(width, height), params: gpu.params(), came: None }
+        Picture { target: gpu.target(width, height), params: gpu.params(), came: None, uploads: Uploads::default() }
     }
 
     pub fn put(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, frame: &Frame) -> anyhow::Result<()> {
         match frame {
             Frame::Still { width, height, data } => {
                 self.fit_textures(gpu, *width, *height, false);
-                self.write(gpu, 0, data, width * 4);
+                self.write(gpu, enc, 0, data, width * 4);
                 // One pixel is a plain colour: it fills everything.
                 let aspect = if (*width, *height) == (1, 1) { self.aspect() } else { *width as f64 / *height as f64 };
                 self.draw(gpu, enc, aspect, &[0.0; 8]);
@@ -295,7 +334,7 @@ impl Picture {
                 let nv12 = info.format() == gst_video::VideoFormat::Nv12;
                 self.fit_textures(gpu, info.width(), info.height(), nv12);
                 for plane in 0..info.n_planes() {
-                    self.write(gpu, plane as usize, frame.plane_data(plane)?, frame.plane_stride()[plane as usize] as u32);
+                    self.write(gpu, enc, plane as usize, frame.plane_data(plane)?, frame.plane_stride()[plane as usize] as u32);
                 }
                 let par = info.par();
                 let par = if par.numer() > 0 && par.denom() > 0 { par.numer() as f64 / par.denom() as f64 } else { 1.0 };
@@ -330,8 +369,11 @@ impl Picture {
         self.came = Some((key, textures, bind));
     }
 
-    fn write(&self, gpu: &Gpu, plane: usize, data: &[u8], stride: u32) {
+    fn write(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, plane: usize, data: &[u8], stride: u32) {
         let Some(t) = self.came.as_ref().and_then(|c| c.1.get(plane)) else { return };
+        if self.uploads.put(gpu, enc, t, data, stride as usize) {
+            return;
+        }
         gpu.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None }, t.size());
     }
 

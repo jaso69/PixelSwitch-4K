@@ -84,3 +84,18 @@ struct Quad { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @lo
     }
     return sum / 9.0 * i.color;
 }
+
+// The program as video, BT.709 in its usual range: first the light…
+@fragment fn luma(i: Full) -> @location(0) vec4<f32> {
+    let y = dot(textureSampleLevel(tex_a, samp, i.uv, 0.0).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return vec4<f32>((16.0 + 219.0 * y) / 255.0, 0.0, 0.0, 1.0);
+}
+
+// …and then the colour, at half the size and in line with the even columns. a: half a pixel.
+@fragment fn chroma(i: Full) -> @location(0) vec4<f32> {
+    let left = textureSampleLevel(tex_a, samp, i.uv - vec2<f32>(params.a.x * 2.0, 0.0), 0.0).rgb;
+    let right = textureSampleLevel(tex_a, samp, i.uv, 0.0).rgb;
+    let rgb = (left + right) * 0.5;
+    let y = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return vec4<f32>((128.0 + 224.0 * (rgb.b - y) / 1.8556) / 255.0, (128.0 + 224.0 * (rgb.r - y) / 1.5748) / 255.0, 0.0, 1.0);
+}

@@ -94,10 +94,21 @@ fn copy_item(ui: &mut Ui, text: &str) {
 }
 
 /// A text box with a menu on the right button, for whoever does not use the keyboard.
-fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize) -> Response {
-    let response = ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(width).char_limit(limit));
+pub fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize) -> Response {
+    edit(ui, text, hint, width, limit, false)
+}
+
+/// One that shows dots.
+pub fn secret(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize) -> Response {
+    edit(ui, text, hint, width, limit, true)
+}
+
+fn edit(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize, hidden: bool) -> Response {
+    let response = ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(width).char_limit(limit).password(hidden));
     response.context_menu(|ui| {
-        copy_item(ui, text);
+        if !hidden {
+            copy_item(ui, text);
+        }
         if ui.button("Pegar").on_hover_text("Sustituye lo que hay").clicked() {
             // All of it selected, so that what comes takes its place.
             let mut state = TextEdit::load_state(ui.ctx(), response.id).unwrap_or_default();

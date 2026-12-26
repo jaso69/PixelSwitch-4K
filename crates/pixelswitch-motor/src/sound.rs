@@ -21,7 +21,11 @@ use crate::input::{Running, lock};
 /// The highest that comes out: above it there is only distortion.
 const CEILING: f32 = 0.97;
 
-pub type Block = Arc<[Sample; BLOCK]>;
+/// What the sound of a source waits in its feed, more or less, while its picture does not.
+const WAITED: Duration = Duration::from_millis(50);
+
+/// 10 ms of sound, and the moment of the picture that goes with it.
+pub type Block = (Instant, Arc<[Sample; BLOCK]>);
 
 struct Desk {
     audio: Audio,
@@ -210,7 +214,7 @@ fn run(shared: &Shared) {
         for (l, p) in lock(&shared.levels).iter_mut().zip(peaks) {
             *l = [l[0].max(p[0]), l[1].max(p[1])];
         }
-        let block = Arc::new(mix);
+        let block: Block = (begun + Duration::from_millis(blocks * 10) - WAITED, Arc::new(mix));
         // One that is full loses this block, but does not hold up the others.
         lock(&shared.taps).retain(|t| !matches!(t.try_send(block.clone()), Err(std::sync::mpsc::TrySendError::Disconnected(_))));
 
@@ -398,7 +402,7 @@ fn play(device: &str, tap: &Tap, stop: &AtomicBool) -> anyhow::Result<()> {
     while !stop.load(Ordering::Relaxed) {
         check(&messages)?;
         match blocks.recv_timeout(Duration::from_millis(500)) {
-            Ok(b) => feed.push(b.iter().copied()),
+            Ok((_, b)) => feed.push(b.iter().copied()),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(_) => return Ok(()),
         }

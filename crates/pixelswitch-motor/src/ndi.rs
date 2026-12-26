@@ -189,7 +189,7 @@ fn transmit(name: &str, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>
     let blocks = tap.open();
     // It ends with the pipeline, which then takes nothing more.
     std::thread::spawn(move || {
-        while let Ok(b) = blocks.recv() {
+        while let Ok((_, b)) = blocks.recv() {
             if heard.push_buffer(sound::buffer(&b)).is_err() {
                 return;
             }

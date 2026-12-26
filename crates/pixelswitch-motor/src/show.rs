@@ -5,13 +5,34 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use pixelswitch_proto::{Audio, Bus, CHANNELS, DELAY_MAX_MS, GAIN_MAX_DB, SILENCE_DB, Format, INPUTS, InputConfig, Kind, Pattern};
+use pixelswitch_proto::{Audio, Bus, CHANNELS, DELAY_MAX_MS, GAIN_MAX_DB, SILENCE_DB, Format, INPUTS, InputConfig, Kind, Pattern, RecordConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::mixer::Mixer;
 
 /// How the names of the test windows begin: they are among the outputs, but not kept.
 pub const TEST_WINDOW: &str = "ventana ";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamConfig {
+    pub server: String,
+    pub key: String,
+    pub kbps: u32,
+}
+
+impl Default for StreamConfig {
+    fn default() -> StreamConfig {
+        StreamConfig { server: String::new(), key: String::new(), kbps: 6000 }
+    }
+}
+
+impl StreamConfig {
+    /// The whole address: with RTMP, the key goes at the end.
+    pub fn url(&self) -> String {
+        if self.key.is_empty() || self.server.starts_with("srt://") { self.server.clone() } else { format!("{}/{}", self.server.trim_end_matches('/'), self.key) }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,6 +44,8 @@ pub struct Show {
     /// What is sent by NDI.
     pub ndi: Vec<Bus>,
     pub audio: Audio,
+    pub record: RecordConfig,
+    pub stream: StreamConfig,
     pub mixer: Mixer,
 }
 
@@ -35,7 +58,7 @@ impl Default for Show {
         ];
         inputs.resize_with(INPUTS, Default::default);
         // No outputs: the first time, no monitor is taken without asking.
-        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), audio: Audio::default(), mixer: Mixer::default() }
+        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), audio: Audio::default(), record: Default::default(), stream: Default::default(), mixer: Mixer::default() }
     }
 }
 

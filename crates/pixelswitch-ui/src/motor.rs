@@ -31,7 +31,7 @@ fn there_is_one() -> bool {
 /// Nothing if there is none.
 pub fn turn_off() -> anyhow::Result<()> {
     if let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(500)) {
-        s.set_read_timeout(Some(Duration::from_secs(5)))?;
+        s.set_read_timeout(Some(Duration::from_secs(30)))?;
         s.write_all(b"{\"cmd\":\"quit\"}\n")?;
         // Until it closes: then it is off.
         while s.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {}
