@@ -57,12 +57,16 @@ struct Cli {
 enum Only {
     /// Solo el motor, sin interfaz: para equipos dedicados
     Motor(pixelswitch_motor::Args),
+    /// Apaga la mesa de este equipo, aunque la interfaz esté cerrada
+    Apagar,
 }
 
 fn main() -> anyhow::Result<()> {
     let cli = <Cli as clap::Parser>::parse();
-    if let Some(Only::Motor(args)) = cli.only {
-        return pixelswitch_motor::run(args);
+    match cli.only {
+        Some(Only::Motor(args)) => return pixelswitch_motor::run(args),
+        Some(Only::Apagar) => return motor::turn_off(),
+        None => {}
     }
     let (addr, motor) = match cli.conectar {
         None => (format!("127.0.0.1:{PORT}"), Some(motor::Motor::start())),
@@ -201,7 +205,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("cerrar")).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.heading("¿Qué hago con la mesa?");
-            ui.label("Si la dejas en marcha, las salidas siguen en el aire y al abrir PixelSwitch 4K vuelves a manejarla.");
+            ui.label("Si la dejas en marcha, las salidas siguen en el aire y al abrir PixelSwitch 4K vuelves a manejarla. Para cerrar una salida desde su monitor: Alt+F4.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let leave = ui.button("Dejarla en marcha").clicked();

@@ -12,3 +12,9 @@ Categories=AudioVideo;Video;
 Keywords=mixer;switcher;video;HDMI;capture;mezclador;mesa;realización;
 StartupWMClass=pixelswitch
 SingleMainWindow=true
+Actions=apagar;
+
+[Desktop Action apagar]
+Name=Turn the mixer off
+Name[es]=Apagar la mesa
+Exec=pixelswitch apagar

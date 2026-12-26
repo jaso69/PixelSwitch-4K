@@ -81,6 +81,8 @@ pub struct Engine {
     made: u32,
     second: Instant,
     last_state: Option<State>,
+    /// Nothing more to do.
+    over: bool,
 }
 
 impl Engine {
@@ -139,6 +141,7 @@ impl Engine {
             made: 0,
             second: Instant::now(),
             last_state: None,
+            over: false,
         };
         engine.cast();
         engine
@@ -167,13 +170,15 @@ impl Engine {
                     Msg::Order(id, Command::Quit) => self.clients.get(id).is_some_and(|c| c.local),
                     _ => false,
                 };
-                if quit {
+                if !quit {
+                    self.message(msg);
+                }
+                if quit || self.over {
                     if self.dirty.is_some() && let Err(e) = self.show.save(&self.path) {
                         error!("no se puede guardar: {e:#}");
                     }
                     return;
                 }
-                self.message(msg);
             }
             if format != self.show.format {
                 format = self.show.format;
@@ -460,6 +465,14 @@ impl Engine {
                 self.clients.remove(&id);
             }
             Msg::Monitors(m) => self.monitors = m,
+            Msg::Closed(monitor) => {
+                if self.show.outputs.remove(&monitor).is_some() {
+                    self.dirty.get_or_insert_with(Instant::now);
+                    (self.outputs)(self.show.outputs.clone());
+                }
+                // Nothing left to see and nobody at the controls: it would go on unnoticed.
+                self.over = self.clients.is_empty() && self.show.outputs.is_empty() && self.show.ndi.is_empty();
+            }
             Msg::Bad(id, message) => self.tell(id, &Event::Error { message }),
             Msg::Order(id, order) => {
                 let before = self.show.clone();

@@ -21,6 +21,8 @@ pub enum Msg {
     Order(u64, Command),
     Bad(u64, String),
     Monitors(Vec<OutputState>),
+    /// Someone closed the window of this output, on its own monitor.
+    Closed(String),
     Quit,
 }
 

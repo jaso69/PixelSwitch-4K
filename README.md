@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.1.1_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.1.1-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.2.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.2.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -57,10 +57,14 @@ cerrar la ventana con algo en el aire, pregunta si se deja en marcha o se apaga 
 |---|---|
 | `pixelswitch` | Lo normal: interfaz y motor. |
 | `pixelswitch --conectar EQUIPO` | Manejar la mesa de otro equipo. |
+| `pixelswitch apagar` | Apagar la mesa aunque la interfaz esté cerrada. También con el botón derecho en el icono del menú. |
 | `pixelswitch motor` | Solo el motor, para equipos dedicados. `--help` enseña sus opciones. |
 | `pixelswitch motor --ventana program` | Además, una señal en una ventana, para pruebas. |
 
 El registro del motor queda en `~/.local/state/pixelswitch/motor.log`.
+
+Una salida también se cierra desde su monitor, con `Alt`+`F4`. Si era la última y la interfaz
+está cerrada, la mesa se apaga.
 
 **Teclas:** `1`–`8` previo, `Mayús`+`1`–`8` programa, `Espacio` CUT, `Intro` AUTO.
 Un clic en una entrada del multiview la pone en previo.

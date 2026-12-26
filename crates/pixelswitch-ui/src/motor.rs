@@ -1,6 +1,7 @@
 //! The engine as a process of its own: started if there is none, and again if it fails.
 
 use std::fs::File;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -25,6 +26,17 @@ pub fn log_path() -> PathBuf {
 
 fn there_is_one() -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(500)).is_ok()
+}
+
+/// Nothing if there is none.
+pub fn turn_off() -> anyhow::Result<()> {
+    if let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(500)) {
+        s.set_read_timeout(Some(Duration::from_secs(5)))?;
+        s.write_all(b"{\"cmd\":\"quit\"}\n")?;
+        // Until it closes: then it is off.
+        while s.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {}
+    }
+    Ok(())
 }
 
 impl Motor {

@@ -160,13 +160,16 @@ impl ApplicationHandler<Wake> for App {
                     o.resized(size.width, size.height);
                 }
             }
-            // An output on air is only closed from the interface; a test window, by hand.
+            // By hand (Alt+F4): with the interface closed there is no other way at hand.
             WindowEvent::CloseRequested => {
                 if let Some(name) = self.windows.iter().find(|(_, o)| o.window.id() == id).map(|(n, _)| n.clone()) {
                     let test = self.test.len();
                     self.test.retain(|b| window_name(*b) != name);
                     if self.test.len() != test {
                         self.windows.remove(&name);
+                    } else {
+                        info!("salida {name}: cerrada en su monitor");
+                        let _ = self.engine.send(Msg::Closed(name));
                     }
                 }
             }
