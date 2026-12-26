@@ -123,3 +123,19 @@ fn cut(t: vec4<f32>, key: vec4<f32>, spill: f32) -> vec4<f32> {
     let y = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     return vec4<f32>((128.0 + 224.0 * (rgb.b - y) / 1.8556) / 255.0, (128.0 + 224.0 * (rgb.r - y) / 1.5748) / 255.0, 0.0, 1.0);
 }
+
+// The same as UYVY: the colour of the two pixels, in line with the first, and the light of
+// each.
+@fragment fn pack(i: Full) -> @location(0) vec4<f32> {
+    let to_y = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let last = vec2<i32>(textureDimensions(tex_a)) - 1;
+    let at = vec2<i32>(i32(i.pos.x) * 2, i32(i.pos.y));
+    let before = textureLoad(tex_a, vec2<i32>(max(at.x - 1, 0), min(at.y, last.y)), 0).rgb;
+    let first = textureLoad(tex_a, min(at, last), 0).rgb;
+    let second = textureLoad(tex_a, min(at + vec2<i32>(1, 0), last), 0).rgb;
+    let rgb = (before + first * 2.0 + second) * 0.25;
+    let y = dot(rgb, to_y);
+    let u = 128.0 + 224.0 * (rgb.b - y) / 1.8556;
+    let v = 128.0 + 224.0 * (rgb.r - y) / 1.5748;
+    return vec4<f32>(u, 16.0 + 219.0 * dot(first, to_y), v, 16.0 + 219.0 * dot(second, to_y)) / 255.0;
+}

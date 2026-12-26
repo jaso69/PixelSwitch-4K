@@ -363,12 +363,10 @@ fn capture(device: &str, feed: &Arc<Feed>, stop: &AtomicBool) -> anyhow::Result<
     Ok(())
 }
 
-/// The card asks for the sound at its own pace, and a reader adapts the mix to it.
-fn play(device: &str, tap: &Tap, stop: &AtomicBool) -> anyhow::Result<()> {
-    let feed = Arc::new(Feed::default());
+/// What `feed` receives as a source for a pipeline that asks for it at its own pace.
+pub fn steady(feed: &Arc<Feed>) -> gst_app::AppSrc {
     let (from, mut reader, mut made) = (feed.clone(), Reader::new(15), 0u64);
-    let pipeline = Running(gst::Pipeline::new());
-    let src = gst_app::AppSrc::builder()
+    gst_app::AppSrc::builder()
         .caps(&caps())
         .format(gst::Format::Time)
         .max_buffers(1)
@@ -386,7 +384,14 @@ fn play(device: &str, tap: &Tap, stop: &AtomicBool) -> anyhow::Result<()> {
                 })
                 .build(),
         )
-        .build();
+        .build()
+}
+
+/// The card asks for the sound at its own pace, and a reader adapts the mix to it.
+fn play(device: &str, tap: &Tap, stop: &AtomicBool) -> anyhow::Result<()> {
+    let feed = Arc::new(Feed::default());
+    let pipeline = Running(gst::Pipeline::new());
+    let src = steady(&feed);
     let convert = gst::ElementFactory::make("audioconvert").build()?;
     let resample = gst::ElementFactory::make("audioresample").build()?;
     let sink = gst::ElementFactory::make("pulsesink")

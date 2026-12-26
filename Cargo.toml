@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-version = "0.9.0"
+version = "0.10.0"
 license = "GPL-3.0-or-later"
 
 # Pixels go through these crates: without optimising them a debug build cannot keep up.

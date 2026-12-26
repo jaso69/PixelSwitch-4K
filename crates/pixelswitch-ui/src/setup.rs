@@ -5,7 +5,7 @@ use std::hash::Hash;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, ComboBox, Response, RichText, TextEdit, Ui, ViewportCommand};
-use pixelswitch_proto::{AUXES, Bus, Command, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
+use pixelswitch_proto::{AUXES, Bus, Command, Device, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
 
 use crate::files::{self, Purpose};
 use crate::{App, remote, theme};
@@ -142,6 +142,11 @@ fn edit(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize, hi
     response
 }
 
+/// The number of a DeckLink card says nothing to anybody.
+fn device_label(d: &Device) -> String {
+    if d.path.starts_with("decklink:") { d.name.clone() } else { format!("{} ({})", d.name, d.path) }
+}
+
 const NO_NDI: &str = "el equipo del motor no tiene NDI";
 const GET_NDI: &str = "Descarga el SDK de NDI para Linux en ndi.video, instala su librería y reinicia la mesa. Está explicado en el README.";
 
@@ -190,10 +195,10 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                     }
                     match &mut draft.source {
                         Kind::Capture { device } => {
-                            let name = app.devices.iter().find(|d| d.path == *device).map_or(device.clone(), |d| format!("{} ({})", d.name, d.path));
+                            let name = app.devices.iter().find(|d| d.path == *device).map_or(device.clone(), device_label);
                             ComboBox::from_id_salt(("dispositivo", i)).width(300.0).selected_text(if name.is_empty() { "Elige una" } else { &name }).show_ui(ui, |ui| {
                                 for d in &app.devices {
-                                    ui.selectable_value(device, d.path.clone(), format!("{} ({})", d.name, d.path)).on_hover_text(d.formats.join("\n"));
+                                    ui.selectable_value(device, d.path.clone(), device_label(d)).on_hover_text(d.formats.join("\n"));
                                 }
                             });
                         }
@@ -286,7 +291,7 @@ fn screens(app: &mut App, ui: &mut Ui, s: &State) {
     for o in &s.outputs {
         egui::Frame::new().fill(theme::CARD).corner_radius(8).inner_margin(10).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add_sized([160.0, 30.0], egui::Label::new(RichText::new(&o.monitor).size(17.0).strong()));
+                ui.add_sized([160.0, 30.0], egui::Label::new(RichText::new(o.name.as_ref().unwrap_or(&o.monitor)).size(17.0).strong()).truncate());
                 let mut chosen = o.bus;
                 ComboBox::from_id_salt(("salida", &o.monitor)).width(170.0).selected_text(o.bus.map_or("Libre".into(), |b| bus_name(b, s))).show_ui(ui, |ui| {
                     ui.selectable_value(&mut chosen, None, "Libre");
@@ -297,7 +302,9 @@ fn screens(app: &mut App, ui: &mut Ui, s: &State) {
                 if chosen != o.bus {
                     app.send(Command::SetOutput { monitor: o.monitor.clone(), bus: chosen });
                 }
-                if o.connected {
+                if let Some(t) = &o.trouble {
+                    ui.colored_label(theme::ERROR, t);
+                } else if o.connected {
                     ui.colored_label(theme::MUTED, format!("{}×{} a {:.2} Hz", o.width, o.height, o.hz));
                     let times = o.hz / s.format.rate();
                     if o.hz > 0.0 && (times - times.round()).abs() > 0.01 {

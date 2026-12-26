@@ -20,6 +20,7 @@ use crate::files::{self, Thumbs};
 use crate::film::Film;
 use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target, WHOLE};
 use crate::input::{Input, lock};
+use crate::decklink::{self, Sending};
 use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
 use crate::show::{self, Memory, Remote, Show};
@@ -118,6 +119,8 @@ pub struct Engine {
     finder: Option<Finder>,
     sources: Vec<String>,
     casts: Vec<Outgoing>,
+    /// To DeckLink cards.
+    cards: Vec<Sending>,
     sound: Sound,
     /// Only while someone wants it: a recording or a broadcast.
     film: Option<Film>,
@@ -168,6 +171,7 @@ impl Engine {
         let Format { width, height, .. } = show.format;
         // Before the inputs, which may need it.
         let finder = Finder::start();
+        decklink::cards();
         let sound = Sound::start(&show.audio);
         let slots = show.inputs.iter().enumerate().map(|(n, i)| Slot { input: Input::start(i.source.clone(), show.format, sound.feed(n), None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
         let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
@@ -198,6 +202,7 @@ impl Engine {
             finder,
             sources: Vec::new(),
             casts: Vec::new(),
+            cards: Vec::new(),
             sound,
             film: None,
             record: None,
@@ -220,13 +225,22 @@ impl Engine {
         engine
     }
 
-    /// Starts sending what has to be sent by NDI, and stops the rest.
+    /// Starts sending what has to be sent by NDI and by DeckLink, and stops the rest.
     fn cast(&mut self) {
         let wanted: &[Bus] = if self.finder.is_some() { &self.show.ndi } else { &[] };
         self.casts.retain(|c| wanted.contains(&c.bus));
         for bus in wanted {
             if !self.casts.iter().any(|c| c.bus == *bus) {
                 self.casts.push(Outgoing::start(&self.gpu, *bus, self.show.format, self.sound.tap()));
+            }
+        }
+        self.cards.retain(|c| self.show.outputs.contains_key(&c.path));
+        for (path, bus) in self.show.outputs.iter().filter(|o| decklink::is_card(o.0)) {
+            // To another bus without closing the card: there is no cut.
+            if let Some(c) = self.cards.iter_mut().find(|c| &c.path == path) {
+                c.bus = *bus;
+            } else {
+                self.cards.extend(Sending::start(&self.gpu, path, *bus, self.show.format, self.sound.tap()));
             }
         }
     }
@@ -352,6 +366,10 @@ impl Engine {
         for c in &mut casts {
             c.copy(&mut enc, self.target(c.bus));
         }
+        let mut cards = std::mem::take(&mut self.cards);
+        for c in &mut cards {
+            c.copy(&gpu, &mut enc, self.target(c.bus));
+        }
         if let Some(f) = &mut self.film {
             f.copy(&gpu, &mut enc, at);
         }
@@ -363,6 +381,10 @@ impl Engine {
             c.submitted();
         }
         self.casts = casts;
+        for c in &mut cards {
+            c.submitted();
+        }
+        self.cards = cards;
         self.laps.lap("envio");
         self.read_shots();
         self.pending.fetch_add(1, Ordering::AcqRel);
@@ -668,10 +690,15 @@ impl Engine {
     fn state(&self) -> State {
         let m = &self.show.mixer;
         let mut outputs: Vec<OutputState> = self.monitors.iter().map(|o| OutputState { bus: self.show.outputs.get(&o.monitor).copied(), ..o.clone() }).collect();
+        outputs.extend(decklink::cards().iter().filter(|c| c.output).map(|c| {
+            let (monitor, Format { width, height, .. }) = (c.path(), self.show.format);
+            let trouble = self.cards.iter().find(|s| s.path == monitor).and_then(Sending::trouble);
+            OutputState { bus: self.show.outputs.get(&monitor).copied(), name: Some(c.name.clone()), monitor, width, height, hz: self.show.format.rate(), connected: true, trouble }
+        }));
         // Assigned ones that are not connected now.
         for (monitor, bus) in &self.show.outputs {
             if !outputs.iter().any(|o| &o.monitor == monitor) {
-                outputs.push(OutputState { monitor: monitor.clone(), width: 0, height: 0, hz: 0.0, connected: false, bus: Some(*bus) });
+                outputs.push(OutputState { monitor: monitor.clone(), width: 0, height: 0, hz: 0.0, connected: false, bus: Some(*bus), name: None, trouble: None });
             }
         }
         State {
@@ -876,6 +903,7 @@ impl Engine {
                     Some(b) => self.show.outputs.insert(monitor, b),
                     None => self.show.outputs.remove(&monitor),
                 };
+                self.cast();
                 (self.outputs)(self.show.outputs.clone());
             }
             Command::SetNdi { bus, on } => {
@@ -957,7 +985,12 @@ impl Engine {
             Command::Scan => {
                 let tx = self.devices.0.clone();
                 std::thread::spawn(move || {
-                    let found = pixelswitch_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats })).collect();
+                    // First, the cards: they are what the mixer is for, and not a webcam.
+                    let cards = decklink::cards().iter().filter(|c| c.input).map(|c| {
+                        let how = if c.detects { "Detecta sola la señal que recibe" } else { "Solo recibe el formato de la mesa" };
+                        Device { name: c.name.clone(), path: c.path(), formats: vec![how.into()] }
+                    });
+                    let found = cards.chain(pixelswitch_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats }))).collect();
                     let (sound_inputs, sound_outputs) = crate::sound::devices();
                     let _ = tx.send((id, Event::Devices { devices: found, sound_inputs, sound_outputs }));
                 });
@@ -1050,6 +1083,7 @@ impl Engine {
         self.ahead = self.gpu.target(width, height);
         self.multiview = self.gpu.target(width, height);
         self.casts.clear();
+        self.cards.clear();
         self.cast();
         self.mix = Mix::new(&self.gpu);
         self.labels.clear();

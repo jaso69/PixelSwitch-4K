@@ -16,6 +16,7 @@ use gstreamer_video as gst_video;
 use pixelswitch_proto::{Format, Kind, Pattern, Signal};
 use tracing::{info, warn};
 
+use crate::decklink;
 use crate::feed::Feed;
 use crate::sound::{self, Pace};
 
@@ -253,6 +254,19 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             gst::Element::link_many([&src, &filter, sink])?;
             Ok(true)
         }
+        Kind::Capture { device } if decklink::is_card(device) => {
+            // Ten bits, or RGB, are more than the deinterlacer takes.
+            let before = make("videoconvert")?;
+            let deinterlace = make("deinterlace")?;
+            let convert = make("videoconvert")?;
+            for c in [&before, &convert] {
+                c.set_property("n-threads", 4u32);
+            }
+            pipeline.add_many([&before, &deinterlace, &convert, sink])?;
+            gst::Element::link_many([&before, &deinterlace, &convert, sink])?;
+            decklink::source(device, format, pipeline, &before, sound)?;
+            Ok(true)
+        }
         Kind::Capture { device } => {
             let src = make("v4l2src")?;
             src.set_property("device", device);
@@ -467,6 +481,8 @@ fn play(kind: &Kind, format: Format, whole: bool, sound: &Arc<Feed>, shared: &Ar
     if started.is_err() && !bus.have_pending() {
         anyhow::bail!("no arranca");
     }
+    // It keeps saying that there is no signal, and finds it by itself when it comes.
+    let waits = matches!(kind, Kind::Capture { device } if decklink::is_card(device));
     while !shared.stopped() {
         if let Some(m) = bus.timed_pop_filtered(gst::ClockTime::from_mseconds(100), &[gst::MessageType::Error, gst::MessageType::Eos]) {
             match m.view() {
@@ -482,13 +498,13 @@ fn play(kind: &Kind, format: Format, whole: bool, sound: &Arc<Feed>, shared: &Ar
         let quiet = lock(&shared.status).last.elapsed();
         if quiet > SILENCE && live {
             let mut s = lock(&shared.status);
-            if s.signal == Signal::Ok {
+            if s.signal == Signal::Ok || (waits && s.signal == Signal::Connecting) {
                 s.signal = Signal::Lost;
                 s.info = "sin señal".into();
             }
         }
         // Opening a network stream takes its time.
-        anyhow::ensure!(quiet < RESTART * if matches!(kind, Kind::Stream { .. } | Kind::Ndi { .. }) { 3 } else { 1 }, "sin imagen");
+        anyhow::ensure!(waits || quiet < RESTART * if matches!(kind, Kind::Stream { .. } | Kind::Ndi { .. }) { 3 } else { 1 }, "sin imagen");
     }
     Ok(())
 }

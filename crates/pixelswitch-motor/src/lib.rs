@@ -3,6 +3,7 @@
 
 mod caption;
 mod control;
+mod decklink;
 mod engine;
 mod feed;
 mod files;
@@ -12,6 +13,7 @@ mod input;
 mod mixer;
 mod ndi;
 mod output;
+mod ring;
 mod show;
 mod sound;
 mod take;
@@ -96,7 +98,7 @@ impl App {
             .map(|(i, m)| {
                 let size = m.size();
                 let hz = m.refresh_rate_millihertz().unwrap_or(0) as f64 / 1000.0;
-                (OutputState { monitor: m.name().unwrap_or_else(|| format!("monitor {}", i + 1)), width: size.width, height: size.height, hz, connected: true, bus: None }, m)
+                (OutputState { monitor: m.name().unwrap_or_else(|| format!("monitor {}", i + 1)), width: size.width, height: size.height, hz, connected: true, bus: None, name: None, trouble: None }, m)
             })
             .collect();
         all.sort_by(|a, b| a.0.monitor.cmp(&b.0.monitor));

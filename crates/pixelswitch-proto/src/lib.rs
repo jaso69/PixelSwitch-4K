@@ -141,7 +141,7 @@ pub enum Kind {
     None,
     Pattern { pattern: Pattern },
     Color { rgb: [u8; 3] },
-    /// A capture card or webcam: `/dev/videoN`.
+    /// A capture card or webcam: `/dev/videoN`, or `decklink:NUMBER`.
     Capture { device: String },
     /// A video file, played in a loop.
     Video { path: String },
@@ -249,7 +249,7 @@ pub struct InputState {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutputState {
-    /// Connector name: `HDMI-A-1`, `DP-5`…
+    /// Connector name: `HDMI-A-1`, `DP-5`… or that of a card.
     pub monitor: String,
     pub width: u32,
     pub height: u32,
@@ -257,6 +257,12 @@ pub struct OutputState {
     pub connected: bool,
     /// None: the mixer leaves that monitor alone.
     pub bus: Option<Bus>,
+    /// That of a DeckLink card, whose `monitor` is `decklink:NUMBER`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Why it does not work.
+    #[serde(default)]
+    pub trouble: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

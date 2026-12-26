@@ -32,6 +32,7 @@ pub struct Gpu {
     mix: wgpu::RenderPipeline,
     luma: wgpu::RenderPipeline,
     chroma: wgpu::RenderPipeline,
+    pack: wgpu::RenderPipeline,
     /// One for each format of the monitors.
     paint: Mutex<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
     none: wgpu::TextureView,
@@ -63,6 +64,21 @@ impl Planes {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.draw(0..3, 0..1);
         }
+    }
+}
+
+/// A picture as UYVY, what goes along an SDI cable: two pixels in each of its own.
+pub struct Packed {
+    pub texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl Packed {
+    pub fn draw(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, picture: &Target) {
+        let mut pass = pass(enc, &self.view);
+        pass.set_pipeline(&gpu.pack);
+        pass.set_bind_group(0, &picture.bind, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -128,11 +144,12 @@ impl Gpu {
         let mix = pipeline(&device, &shader, &pipeline_layout, "mixer", FORMAT);
         let luma = pipeline(&device, &shader, &pipeline_layout, "luma", wgpu::TextureFormat::R8Unorm);
         let chroma = pipeline(&device, &shader, &pipeline_layout, "chroma", wgpu::TextureFormat::Rg8Unorm);
+        let pack = pipeline(&device, &shader, &pipeline_layout, "pack", FORMAT);
         let white = device.create_texture_with_data(&queue, &descriptor(1, 1, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING), Default::default(), &[255; 4]);
         let none = white.create_view(&Default::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: false });
         let white = bind(&device, &layout, &sampler, &none, &none, &params);
-        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, paint: Mutex::default(), none, white, device, queue })
+        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, pack, paint: Mutex::default(), none, white, device, queue })
     }
 
     pub fn texture(&self, width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -157,6 +174,12 @@ impl Gpu {
         drop(pass(&mut enc, &view));
         self.queue.submit([enc.finish()]);
         Target { texture, view, bind }
+    }
+
+    /// For pictures of that size.
+    pub fn packed(&self, width: u32, height: u32) -> Packed {
+        let texture = self.texture(width / 2, height, FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        Packed { view: texture.create_view(&Default::default()), texture }
     }
 
     /// To give `picture` as video.

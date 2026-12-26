@@ -3,8 +3,6 @@
 //! kind of input.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -16,13 +14,12 @@ use pixelswitch_proto::{Bus, Format};
 use tracing::{info, warn};
 
 use crate::gpu::{Gpu, Target};
-use crate::input::{Running, lock};
+use crate::input::Running;
+use crate::ring::{Far, Ring, ring, stride};
 use crate::sound::{self, Tap};
 
 const LIBRARY: &str = "libndi.so.6";
 const PLACE: &str = "NDI_RUNTIME_DIR_V6";
-/// Frames of an output on their way at the same time.
-const BUFFERS: usize = 4;
 
 /// Where the SDK leaves the library when it is unpacked and not installed.
 fn unpacked() -> Option<PathBuf> {
@@ -94,68 +91,39 @@ fn name(bus: Bus) -> String {
 /// it from there, so that a slow network never holds up the mix.
 pub struct Outgoing {
     pub bus: Bus,
-    free: Receiver<wgpu::Buffer>,
-    /// None once mapped and handed over.
-    copied: Option<wgpu::Buffer>,
-    full: Arc<Mutex<Sender<wgpu::Buffer>>>,
+    ring: Ring,
 }
 
 impl Outgoing {
     pub fn start(gpu: &Gpu, bus: Bus, format: Format, tap: Tap) -> Outgoing {
-        let (free_tx, free) = channel();
-        let (full, full_rx) = channel();
-        for _ in 0..BUFFERS {
-            let _ = free_tx.send(gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: stride(format.width) as u64 * format.height as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            }));
-        }
-        std::thread::spawn(move || send(bus, format, &tap, &full_rx, &free_tx));
-        Outgoing { bus, free, copied: None, full: Arc::new(Mutex::new(full)) }
+        let (ring, far) = ring(gpu, format.width, format.height);
+        std::thread::spawn(move || send(bus, format, &tap, &far));
+        Outgoing { bus, ring }
     }
 
     /// Without a free buffer, this frame is not sent.
     pub fn copy(&mut self, enc: &mut wgpu::CommandEncoder, target: &Target) {
-        let Ok(buffer) = self.free.try_recv() else { return };
-        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride(target.texture.width())), rows_per_image: None };
-        enc.copy_texture_to_buffer(target.texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, target.texture.size());
-        self.copied = Some(buffer);
+        self.ring.copy(enc, &target.texture);
     }
 
     /// After handing the copy to the GPU.
     pub fn submitted(&mut self) {
-        let Some(buffer) = self.copied.take() else { return };
-        let (full, mapped) = (self.full.clone(), buffer.clone());
-        buffer.map_async(wgpu::MapMode::Read, .., move |r| {
-            if r.is_ok() {
-                let _ = lock(&full).send(mapped);
-            }
-        });
+        self.ring.submitted();
     }
 }
 
-/// Bytes per row in a buffer: wgpu wants a multiple of 256.
-fn stride(width: u32) -> u32 {
-    (width * 4).next_multiple_of(256)
-}
-
-fn send(bus: Bus, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>, free: &Sender<wgpu::Buffer>) {
+fn send(bus: Bus, format: Format, tap: &Tap, far: &Far) {
     let name = name(bus);
     loop {
-        match transmit(&name, format, tap, full, free) {
+        match transmit(&name, format, tap, far) {
             Ok(()) => return,
             Err(e) => warn!("NDI «{name}»: {e:#}"),
         }
         // What comes meanwhile is let go; without more to come, it is over.
         let until = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < until {
-            match full.recv_timeout(Duration::from_millis(100)) {
-                Ok(b) => {
-                    b.unmap();
-                    let _ = free.send(b);
-                }
+            match far.full.recv_timeout(Duration::from_millis(100)) {
+                Ok(b) => far.give_back(b),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
             }
@@ -164,7 +132,7 @@ fn send(bus: Bus, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>, free
 }
 
 /// Ok: the output has been closed.
-fn transmit(name: &str, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>, free: &Sender<wgpu::Buffer>) -> anyhow::Result<()> {
+fn transmit(name: &str, format: Format, tap: &Tap, far: &Far) -> anyhow::Result<()> {
     let fps = gst::Fraction::new(format.fps.0 as i32, format.fps.1 as i32);
     let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Rgbx, format.width, format.height).fps(fps).build()?;
     let src = gst_app::AppSrc::builder()
@@ -197,22 +165,20 @@ fn transmit(name: &str, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>
     });
     let messages = pipeline.0.bus().context("sin bus")?;
     let row = format.width as usize * 4;
-    while let Ok(b) = full.recv() {
-        let picture = b.get_mapped_range(..).map(|data| {
+    while let Ok(b) = far.full.recv() {
+        let picture = far.read(b, |data| {
             let mut tight = Vec::with_capacity(row * format.height as usize);
             for line in data.chunks_exact(stride(format.width) as usize) {
                 tight.extend_from_slice(&line[..row]);
             }
             tight
         });
-        b.unmap();
-        let _ = free.send(b);
         if let Some(m) = messages.pop_filtered(&[gst::MessageType::Error])
             && let gst::MessageView::Error(e) = m.view()
         {
             anyhow::bail!("{}", e.error());
         }
-        src.push_buffer(gst::Buffer::from_mut_slice(picture?)).context("no se puede enviar")?;
+        src.push_buffer(gst::Buffer::from_mut_slice(picture.context("no se puede leer la imagen")?)).context("no se puede enviar")?;
     }
     Ok(())
 }

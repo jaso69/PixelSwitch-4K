@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.9.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.9.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.10.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.10.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -82,6 +82,20 @@ En «Grabar y emitir», las dos cosas con el programa y el sonido general, y a l
   La clave se guarda en este equipo, solo legible por su usuario, y no se enseña ni se da por el puerto de control.
 - Comprime la tarjeta gráfica si puede (NVIDIA, Intel, AMD) y, si no, el procesador.
 - Mientras se graba o se emite no se puede cambiar el formato de la mesa.
+
+## Tarjetas de Blackmagic (DeckLink, UltraStudio)
+
+Necesitan su controlador, **Desktop Video**, que se descarga gratis de la página de soporte de Blackmagic Design y no se
+puede incluir aquí. Se instala, se reinicia el equipo y se comprueba con su propio programa que la tarjeta aparece y
+tiene el *firmware* al día. La mesa busca las tarjetas al arrancar: después de instalar una hay que apagarla
+(`pixelswitch apagar`) y volver a abrirla.
+
+- **Entradas**: salen en «Entradas», en «Capturadora», cada conector de la tarjeta por su lado. La señal se detecta sola
+  (tamaño, ritmo, entrelazado, 8 o 10 bits) y viene con su sonido. Las tarjetas antiguas que no detectan la señal solo
+  reciben el formato de la mesa.
+- **Salidas**: salen en «Salidas y formato», debajo de los monitores. Dan la señal elegida, con el sonido de la mezcla,
+  en el formato de la mesa y siempre en progresivo. En 720p, solo a 50, 59,94 y 60.
+- Un conector solo puede usarse una vez, y en algunas tarjetas no puede ser entrada y salida al mismo tiempo.
 
 ## Mandos: Stream Deck y MIDI
 
@@ -171,7 +185,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
-Pendiente: DeckLink, cifrado del control por red.
+Pendiente: cifrado del control por red.
 
 ## Control desde otros sistemas
 
@@ -217,6 +231,7 @@ Con `pixelswitch motor --escuchar DIRECCIÓN:PUERTO` se fija dónde escucha; des
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.
 - `ndi.rs`: fuentes de la red y envío. Recibe y envía el plugin de GStreamer, que carga la librería en marcha.
+- `decklink.rs`: tarjetas de Blackmagic, con el plugin de GStreamer. La salida va al ritmo de la tarjeta. `ring.rs`: imágenes que vuelven de la GPU.
 - `sound.rs`: la mezcla de sonido, en bloques de 10 ms. `feed.rs`: lo que corrige la diferencia entre los relojes de cada dispositivo.
 - `film.rs`: el programa como vídeo, convertido por la GPU. `take.rs`: grabaciones y emisiones, cada una con su codificador.
 - `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto.
