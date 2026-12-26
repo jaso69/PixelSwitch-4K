@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=PixelSwitch 4K
+GenericName=Video switcher
+GenericName[es]=Mesa de mezclas de vídeo
+Comment=Mix capture cards, network streams and files to several monitors
+Comment[es]=Mezcla capturadoras, señales de red y ficheros, y los saca por varios monitores
+Exec=pixelswitch
+Icon=pixelswitch
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=mixer;switcher;video;HDMI;capture;mezclador;mesa;realización;
+StartupWMClass=pixelswitch
+SingleMainWindow=true

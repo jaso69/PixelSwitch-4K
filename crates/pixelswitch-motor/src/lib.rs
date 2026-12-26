@@ -23,6 +23,7 @@ use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
+use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use control::Msg;
@@ -121,6 +122,8 @@ impl App {
     }
 
     fn open(&mut self, event_loop: &ActiveEventLoop, attrs: winit::window::WindowAttributes, name: String, cursor: bool) {
+        // The name of its .desktop file, where the desktop takes the icon from.
+        let attrs = attrs.with_name("pixelswitch", "");
         let opened = event_loop.create_window(attrs).context("no se puede abrir la ventana").and_then(|w| {
             w.set_cursor_visible(cursor);
             Output::start(&self.instance, self.gpu.clone(), self.stage.clone(), Arc::new(w), name.clone())

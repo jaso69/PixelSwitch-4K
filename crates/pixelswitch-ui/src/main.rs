@@ -375,6 +375,16 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(500));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(12.0)).show(ui, |ui| {
             self.header(ui);
+            if self.state.is_none() && self.motor.as_ref().is_some_and(|m| m.off()) {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.4);
+                    ui.label(RichText::new("La mesa está apagada").size(20.0).color(theme::WARN));
+                    if key(ui, Vec2::new(180.0, 48.0), "ENCENDER", "", Some(theme::BLUE)).clicked() {
+                        self.motor = Some(motor::Motor::start());
+                    }
+                });
+                return;
+            }
             if self.state.is_none() {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(self.waiting()).size(20.0).color(theme::WARN)));
                 return;

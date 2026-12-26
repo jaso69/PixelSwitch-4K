@@ -3,6 +3,20 @@
 Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con Linux
 (Wayland), varias salidas HDMI/DisplayPort y capturadoras de cualquier marca.
 
+## Instalar
+
+```sh
+sudo apt install ./dist/pixelswitch_0.1.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.1.0-1.fc44.x86_64.rpm    # Fedora 44
+```
+
+Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
+`scripts/deb.sh` (en la misma versión de Ubuntu a la que van destinados) y `scripts/rpm.sh`
+(en cualquier Linux con docker o podman), y quedan en `dist/`.
+
+En Fedora, los vídeos y cámaras H.264/H.265 pueden necesitar los códecs de
+[RPM Fusion](https://rpmfusion.org/Configuration).
+
 ## Compilar y arrancar
 
 ```sh
@@ -39,7 +53,7 @@ Un clic en una entrada del multiview la pone en previo.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
 Pendiente: NDI y DeckLink; PiP, chroma, rótulos y memorias; audio, grabación y emisión;
-MIDI/Stream Deck, contraseña para el control por red, licencias y paquete para la distro.
+MIDI/Stream Deck, contraseña para el control por red.
 
 ## Control desde otros sistemas
 

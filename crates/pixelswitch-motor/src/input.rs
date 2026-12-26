@@ -7,9 +7,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use gst::glib::translate::ToGlibPtr;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
+use gstreamer_sdp as gst_sdp;
 use gstreamer_video as gst_video;
 use pixelswitch_proto::{Format, Kind, Pattern, Signal};
 use tracing::{info, warn};
@@ -42,6 +44,8 @@ struct Shared {
     frame: Mutex<Option<Frame>>,
     status: Mutex<Status>,
     stop: AtomicBool,
+    /// Some frame has come since the last attempt.
+    seen: AtomicBool,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,6 +86,7 @@ impl Input {
             frame: Mutex::new(None),
             status: Mutex::new(Status { signal: if kind == Kind::None { Signal::Empty } else { Signal::Connecting }, info: String::new(), last: Instant::now() }),
             stop: AtomicBool::new(false),
+            seen: AtomicBool::new(false),
         });
         if let Some(b) = &before {
             b.shared.stop.store(true, Ordering::Relaxed);
@@ -103,6 +108,7 @@ impl Input {
                 frame: Mutex::new(None),
                 status: Mutex::new(Status { signal: Signal::Empty, info: String::new(), last: Instant::now() }),
                 stop: AtomicBool::new(false),
+            seen: AtomicBool::new(false),
             }),
             thread: None,
         }
@@ -126,6 +132,8 @@ impl Drop for Input {
 
 fn run(kind: &Kind, format: Format, shared: &Arc<Shared>) {
     let mut wait = Duration::from_secs(1);
+    // How to ask for a camera's tracks (see `whole_paths`).
+    let mut whole = false;
     while !shared.stopped() {
         let begun = Instant::now();
         let end = match kind {
@@ -143,9 +151,19 @@ fn run(kind: &Kind, format: Format, shared: &Arc<Shared>) {
                 }
                 Err(e) => e,
             },
-            _ => match play(kind, format, shared) {
+            _ => match play(kind, format, whole, shared) {
                 Ok(()) => return,
-                Err(e) => e,
+                Err(e) => {
+                    let camera = matches!(kind, Kind::Stream { uri } if uri.starts_with("rtsp"));
+                    if camera && !shared.seen.swap(false, Ordering::Relaxed) {
+                        whole = !whole;
+                        // At once the first time: it is how many cameras work.
+                        if whole && wait == Duration::from_secs(1) {
+                            continue;
+                        }
+                    }
+                    e
+                }
             },
         };
         // Not the address of a stream: it may have a password.
@@ -210,7 +228,7 @@ fn choose_capture(available: &gst::Caps, format: Format) -> Option<gst::Caps> {
 }
 
 /// Builds the pipeline up to the sink; true if its frames come at their own pace (live).
-fn build(kind: &Kind, format: Format, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyhow::Result<bool> {
+fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyhow::Result<bool> {
     match kind {
         Kind::Pattern { pattern } => {
             let src = make("videotestsrc")?;
@@ -255,24 +273,31 @@ fn build(kind: &Kind, format: Format, pipeline: &gst::Pipeline, sink: &gst::Elem
         }
         Kind::Video { path } => {
             let uri = gst::glib::filename_to_uri(path, None).context("ruta no válida (tiene que ser completa)")?;
-            decode_uri(&uri, pipeline, sink)?;
+            decode_uri(&uri, false, pipeline, sink)?;
             Ok(false)
         }
         Kind::Stream { uri } => {
-            decode_uri(uri, pipeline, sink)?;
+            decode_uri(uri, whole, pipeline, sink)?;
             Ok(true)
         }
         Kind::None | Kind::Color { .. } | Kind::Image { .. } => anyhow::bail!("no es vídeo"),
     }
 }
 
-fn decode_uri(uri: &str, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyhow::Result<()> {
+fn decode_uri(uri: &str, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyhow::Result<()> {
     let src = make("uridecodebin")?;
     src.set_property("uri", uri);
-    src.connect("source-setup", false, |args| {
+    let address = uri.to_string();
+    src.connect("source-setup", false, move |args| {
         let source = args[1].get::<gst::Element>().ok()?;
         if source.factory().is_some_and(|f| f.name() == "rtspsrc") {
             source.set_property("latency", NETWORK_MS);
+            // Over UDP, which is what it would try first, a lost packet breaks the picture
+            // until the next whole one: seconds, with these cameras.
+            source.set_property_from_str("protocols", "tcp");
+            if whole {
+                whole_paths(&source, &address);
+            }
         }
         None
     });
@@ -282,6 +307,42 @@ fn decode_uri(uri: &str, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyho
     gst::Element::link_many([&deinterlace, &convert, sink])?;
     link_video(&src, &deinterlace);
     Ok(())
+}
+
+/// Some cameras (those with «happytime rtsp server», sold under many names) give their
+/// tracks as `realvideo` and close the connection if asked for `rtsp://camera/realvideo`,
+/// which is what the standard says: they want it after the whole address, as VLC and
+/// ffmpeg do.
+fn whole_paths(rtspsrc: &gst::Element, address: &str) {
+    let base = track_base(address);
+    rtspsrc.connect("on-sdp", false, move |args| {
+        // SAFETY: rtspsrc lends its own message during the call, on purpose, to be changed;
+        // `get` would give a copy.
+        let sdp = unsafe {
+            let p = gst::glib::gobject_ffi::g_value_get_boxed(args[1].to_glib_none().0) as *mut gst_sdp::ffi::GstSDPMessage;
+            if p.is_null() {
+                return None;
+            }
+            &mut *(p as *mut gst_sdp::SDPMessageRef)
+        };
+        for media in sdp.medias_mut() {
+            let track = media.attribute_val("control").filter(|c| *c != "*" && !c.contains("://")).map(|c| format!("{base}/{c}"));
+            let place = media.attributes().position(|a| a.key() == "control");
+            if let (Some(track), Some(place)) = (track, place) {
+                let _ = media.remove_attribute(place as u32);
+                media.add_attribute("control", Some(&track));
+            }
+        }
+        None
+    });
+}
+
+/// The address without user, password and final bar.
+fn track_base(address: &str) -> String {
+    let (scheme, rest) = address.split_once("://").unwrap_or(("rtsp", address));
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let from = rest[..host_end].rfind('@').map_or(0, |i| i + 1);
+    format!("{scheme}://{}", rest[from..].trim_end_matches('/'))
 }
 
 /// Joins the first video a decoder finds to `next`. The rest (sound, for now) goes to
@@ -323,7 +384,7 @@ fn describe(info: &gst_video::VideoInfo) -> String {
 }
 
 /// Plays until it fails (error) or the input closes (Ok).
-fn play(kind: &Kind, format: Format, shared: &Arc<Shared>) -> anyhow::Result<()> {
+fn play(kind: &Kind, format: Format, whole: bool, shared: &Arc<Shared>) -> anyhow::Result<()> {
     let pipeline = Running(gst::Pipeline::new());
     let mut caps = gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Nv12).build();
     caps.merge(gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Bgrx).build());
@@ -350,13 +411,14 @@ fn play(kind: &Kind, format: Format, shared: &Arc<Shared>) -> anyhow::Result<()>
                         }
                     }
                     known = caps;
+                    theirs.seen.store(true, Ordering::Relaxed);
                     *lock(&theirs.frame) = Some(Frame::Video(sample));
                     Ok(gst::FlowSuccess::Ok)
                 })
                 .build(),
         )
         .build();
-    let live = build(kind, format, &pipeline.0, sink.upcast_ref())?;
+    let live = build(kind, format, whole, &pipeline.0, sink.upcast_ref())?;
     lock(&shared.status).last = Instant::now();
     pipeline.0.set_state(gst::State::Playing).context("no arranca")?;
     let bus = pipeline.0.bus().context("sin bus")?;
@@ -389,6 +451,13 @@ fn play(kind: &Kind, format: Format, shared: &Arc<Shared>) -> anyhow::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_tracks() {
+        assert_eq!(track_base("rtsp://admin:@10.0.0.2:554/ch0_0.264"), "rtsp://10.0.0.2:554/ch0_0.264");
+        assert_eq!(track_base("rtsp://u:p@cam/a@b/"), "rtsp://cam/a@b");
+        assert_eq!(track_base("rtsp://cam"), "rtsp://cam");
+    }
 
     #[test]
     fn capture_modes() {

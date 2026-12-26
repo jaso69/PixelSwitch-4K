@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jaso69.pixelswitch</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>PixelSwitch 4K</name>
+  <summary>Software video switcher for several monitors</summary>
+  <summary xml:lang="es">Mesa de mezclas de vídeo por software para varios monitores</summary>
+  <developer id="io.github.jaso69"><name>jaso69</name></developer>
+  <description>
+    <p>Mixes capture cards, network streams, videos and images, and shows the program, auxiliaries or a multiview on each monitor.</p>
+    <p xml:lang="es">Mezcla capturadoras, señales de red, vídeos e imágenes, y saca el programa, los auxiliares o el multiview por cada monitor.</p>
+  </description>
+  <launchable type="desktop-id">pixelswitch.desktop</launchable>
+  <url type="homepage">https://github.com/jaso69/PixelSwitch-4K</url>
+  <provides><binary>pixelswitch</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="0.1.0" date="2026-12-26"/></releases>
+</component>

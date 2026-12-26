@@ -14,6 +14,7 @@ use pixelswitch_proto::PORT;
 #[derive(Clone, Default)]
 pub struct Motor {
     ours: Arc<AtomicBool>,
+    off: Arc<AtomicBool>,
     trouble: Arc<Mutex<Option<String>>>,
 }
 
@@ -30,12 +31,17 @@ impl Motor {
     pub fn start() -> Motor {
         let motor = Motor::default();
         let m = motor.clone();
+        // Asked now: once the program is updated, its file is another one.
+        let program = std::env::current_exe();
         std::thread::spawn(move || {
             while !there_is_one() {
                 m.ours.store(true, Ordering::Relaxed);
-                let why = match run() {
+                let why = match program.as_ref().map_err(|e| std::io::Error::other(e.to_string())).and_then(run) {
                     // Turned off, not failed.
-                    Ok(status) if status.success() => return,
+                    Ok(status) if status.success() => {
+                        m.off.store(true, Ordering::Relaxed);
+                        return;
+                    }
                     Ok(status) => last_line().unwrap_or_else(|| status.to_string()),
                     Err(e) => e.to_string(),
                 };
@@ -52,6 +58,11 @@ impl Motor {
         self.ours.load(Ordering::Relaxed)
     }
 
+    /// Someone turned it off.
+    pub fn off(&self) -> bool {
+        self.off.load(Ordering::Relaxed)
+    }
+
     /// Why it ended the last time.
     pub fn trouble(&self) -> Option<String> {
         self.trouble.lock().unwrap().clone()
@@ -59,7 +70,7 @@ impl Motor {
 }
 
 /// Runs the engine until it ends.
-fn run() -> std::io::Result<ExitStatus> {
+fn run(program: &PathBuf) -> std::io::Result<ExitStatus> {
     let log = log_path();
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
@@ -67,7 +78,7 @@ fn run() -> std::io::Result<ExitStatus> {
     // The one before is kept: it says why it failed.
     let _ = std::fs::rename(&log, log.with_extension("log.anterior"));
     let out = File::create(&log)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(program);
     command.arg("motor").env("NO_COLOR", "1").stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
     // In a session of its own: closing the terminal or Ctrl+C do not take it off air.
     // SAFETY: setsid is a plain system call, allowed between fork and exec.
