@@ -6,6 +6,7 @@ mod engine;
 mod gpu;
 mod input;
 mod mixer;
+mod ndi;
 mod output;
 mod show;
 
@@ -184,6 +185,7 @@ impl ApplicationHandler<Wake> for App {
 
 pub fn run(args: Args) -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu_hal=error,wgpu_core=warn,naga=warn".into())).init();
+    ndi::prepare();
     gstreamer::init()?;
     let path = args.config.map_or_else(show::default_path, Ok)?;
     let mut show = show::Show::load(&path)?;

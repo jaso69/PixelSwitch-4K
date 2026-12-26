@@ -129,6 +129,8 @@ pub enum Kind {
     Image { path: String },
     /// A network stream: `rtsp://`, `srt://`, `http://`…
     Stream { uri: String },
+    /// An NDI source, by its whole name: `COMPUTER (source)`.
+    Ndi { source: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -223,6 +225,12 @@ pub struct State {
     pub ftb_level: f32,
     pub aux: Vec<Bus>,
     pub outputs: Vec<OutputState>,
+    /// The NDI sources on the network; None: the engine's computer has no NDI.
+    #[serde(default)]
+    pub ndi: Option<Vec<String>>,
+    /// The buses sent by NDI.
+    #[serde(default)]
+    pub ndi_outputs: Vec<Bus>,
     pub stats: Stats,
 }
 
@@ -241,6 +249,8 @@ pub enum Command {
     Aux { aux: usize, source: Bus },
     SetInput { input: usize, name: String, source: Kind },
     SetOutput { monitor: String, bus: Option<Bus> },
+    /// Sends a bus by NDI, or stops sending it.
+    SetNdi { bus: Bus, on: bool },
     SetFormat { format: Format },
     /// Looks for capture cards; answered with `devices`.
     Scan,
@@ -297,6 +307,7 @@ mod tests {
         assert_eq!(parse(r#"{"cmd":"cut"}"#), Command::Cut);
         assert_eq!(parse(r#"{"cmd":"preview","input":3}"#), Command::Preview { input: 3 });
         assert_eq!(parse(r#"{"cmd":"set_output","monitor":"HDMI-A-1","bus":"aux2"}"#), Command::SetOutput { monitor: "HDMI-A-1".into(), bus: Some(Bus::Aux(2)) });
+        assert_eq!(parse(r#"{"cmd":"set_ndi","bus":"program","on":true}"#), Command::SetNdi { bus: Bus::Program, on: true });
         assert_eq!(parse(r#"{"cmd":"set_input","input":1,"name":"A","source":{"type":"capture","device":"/dev/video0"}}"#), Command::SetInput { input: 1, name: "A".into(), source: Kind::Capture { device: "/dev/video0".into() } });
     }
 }

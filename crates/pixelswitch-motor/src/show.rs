@@ -20,6 +20,8 @@ pub struct Show {
     pub inputs: Vec<InputConfig>,
     /// What each monitor shows, by connector.
     pub outputs: BTreeMap<String, Bus>,
+    /// What is sent by NDI.
+    pub ndi: Vec<Bus>,
     pub mixer: Mixer,
 }
 
@@ -32,7 +34,7 @@ impl Default for Show {
         ];
         inputs.resize_with(INPUTS, Default::default);
         // No outputs: the first time, no monitor is taken without asking.
-        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), mixer: Mixer::default() }
+        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), mixer: Mixer::default() }
     }
 }
 

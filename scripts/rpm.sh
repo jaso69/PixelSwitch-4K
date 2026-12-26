@@ -45,6 +45,7 @@ Requires:       vulkan-loader hicolor-icon-theme
 Requires:       gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free
 Recommends:     mesa-vulkan-drivers gstreamer1-plugin-libav gstreamer1-plugin-openh264
 Recommends:     gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly
+Recommends:     avahi avahi-libs
 
 %description
 PixelSwitch 4K mezcla capturadoras, señales de red, vídeos e imágenes, y saca

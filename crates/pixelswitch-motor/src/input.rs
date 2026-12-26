@@ -170,6 +170,7 @@ fn run(kind: &Kind, format: Format, shared: &Arc<Shared>) {
         let what = match kind {
             Kind::Capture { device } => device,
             Kind::Video { path } | Kind::Image { path } => path,
+            Kind::Ndi { source } => source,
             _ => "señal de red o patrón",
         };
         warn!("{what}: {end:#}");
@@ -278,6 +279,22 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
         }
         Kind::Stream { uri } => {
             decode_uri(uri, whole, pipeline, sink)?;
+            Ok(true)
+        }
+        Kind::Ndi { source } => {
+            let src = make("ndisrc")?;
+            src.set_property("ndi-name", source);
+            // Its own library knows best what its colours mean at each size.
+            src.set_property_from_str("color-format", "bgrx-bgra");
+            let demux = make("ndisrcdemux")?;
+            let convert = make("videoconvert")?;
+            let deinterlace = make("deinterlace")?;
+            pipeline.add_many([&src, &demux, &deinterlace, &convert, sink])?;
+            src.link(&demux)?;
+            // Where it looks for its library.
+            src.set_state(gst::State::Ready).context("este equipo no tiene la librería de NDI")?;
+            gst::Element::link_many([&deinterlace, &convert, sink])?;
+            link_video(&demux, &deinterlace);
             Ok(true)
         }
         Kind::None | Kind::Color { .. } | Kind::Image { .. } => anyhow::bail!("no es vídeo"),
@@ -394,8 +411,8 @@ fn play(kind: &Kind, format: Format, whole: bool, shared: &Arc<Shared>) -> anyho
         .caps(&caps)
         .max_buffers(1)
         .drop(true)
-        // A capture card's frames are shown as they come; files and streams have a pace.
-        .sync(!matches!(kind, Kind::Capture { .. }))
+        // Those of a capture card or NDI are shown as they come; files and streams have a pace.
+        .sync(!matches!(kind, Kind::Capture { .. } | Kind::Ndi { .. }))
         .callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
@@ -443,7 +460,7 @@ fn play(kind: &Kind, format: Format, whole: bool, shared: &Arc<Shared>) -> anyho
             }
         }
         // Opening a network stream takes its time.
-        anyhow::ensure!(quiet < RESTART * if matches!(kind, Kind::Stream { .. }) { 3 } else { 1 }, "sin imagen");
+        anyhow::ensure!(quiet < RESTART * if matches!(kind, Kind::Stream { .. } | Kind::Ndi { .. }) { 3 } else { 1 }, "sin imagen");
     }
     Ok(())
 }

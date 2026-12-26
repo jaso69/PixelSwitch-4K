@@ -48,7 +48,7 @@ pub fn bus_combo(ui: &mut Ui, id: impl Hash + std::fmt::Debug, now: Bus, s: &Sta
     (chosen != now).then_some(chosen)
 }
 
-const KINDS: [&str; 8] = ["Vacía", "Capturadora", "Vídeo", "Imagen", "Red (RTSP, SRT…)", "Color", "Barras", "Movimiento"];
+const KINDS: [&str; 9] = ["Vacía", "Capturadora", "Vídeo", "Imagen", "Red (RTSP, SRT…)", "NDI®", "Color", "Barras", "Movimiento"];
 
 fn index(k: &Kind) -> usize {
     match k {
@@ -57,9 +57,10 @@ fn index(k: &Kind) -> usize {
         Kind::Video { .. } => 2,
         Kind::Image { .. } => 3,
         Kind::Stream { .. } => 4,
-        Kind::Color { .. } => 5,
-        Kind::Pattern { pattern: Pattern::Bars } => 6,
-        Kind::Pattern { pattern: Pattern::Ball } => 7,
+        Kind::Ndi { .. } => 5,
+        Kind::Color { .. } => 6,
+        Kind::Pattern { pattern: Pattern::Bars } => 7,
+        Kind::Pattern { pattern: Pattern::Ball } => 8,
     }
 }
 
@@ -69,9 +70,10 @@ fn blank(index: usize, app: &App) -> Kind {
         2 => Kind::Video { path: String::new() },
         3 => Kind::Image { path: String::new() },
         4 => Kind::Stream { uri: String::new() },
-        5 => Kind::Color { rgb: [0, 60, 160] },
-        6 => Kind::Pattern { pattern: Pattern::Bars },
-        7 => Kind::Pattern { pattern: Pattern::Ball },
+        5 => Kind::Ndi { source: String::new() },
+        6 => Kind::Color { rgb: [0, 60, 160] },
+        7 => Kind::Pattern { pattern: Pattern::Bars },
+        8 => Kind::Pattern { pattern: Pattern::Ball },
         _ => Kind::None,
     }
 }
@@ -113,9 +115,13 @@ fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize) -
     response
 }
 
+const NO_NDI: &str = "el equipo del motor no tiene NDI";
+const GET_NDI: &str = "Descarga el SDK de NDI para Linux en ndi.video, instala su librería y reinicia la mesa. Está explicado en el README.";
+
 fn complete(k: &Kind) -> bool {
     match k {
         Kind::Capture { device } => !device.is_empty(),
+        Kind::Ndi { source } => !source.is_empty(),
         Kind::Video { path } | Kind::Image { path } => path.trim().starts_with('/'),
         Kind::Stream { uri } => uri.contains("://"),
         _ => true,
@@ -144,7 +150,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                     ui.add_sized([24.0, 30.0], egui::Label::new(RichText::new((i + 1).to_string()).size(20.0).strong()));
                     field(ui, &mut draft.name, "Nombre", 130.0, 40);
                     let mut kind = index(&draft.source);
-                    ComboBox::from_id_salt(("tipo", i)).width(150.0).selected_text(KINDS[kind]).show_ui(ui, |ui| {
+                    ComboBox::from_id_salt(("tipo", i)).width(150.0).height(400.0).selected_text(KINDS[kind]).show_ui(ui, |ui| {
                         for (n, name) in KINDS.iter().enumerate() {
                             ui.selectable_value(&mut kind, n, *name);
                         }
@@ -166,6 +172,23 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                         }
                         Kind::Stream { uri } => {
                             field(ui, uri, "rtsp://equipo/canal", 300.0, 4096);
+                        }
+                        Kind::Ndi { source } => {
+                            let shown = match (&s.ndi, source.as_str()) {
+                                (_, name) if !name.is_empty() => name,
+                                (Some(found), _) if found.is_empty() => "Buscando en la red…",
+                                _ => "Elige una",
+                            }
+                            .to_string();
+                            if let Some(found) = &s.ndi {
+                                ComboBox::from_id_salt(("ndi", i)).width(300.0).selected_text(shown).show_ui(ui, |ui| {
+                                    for name in found {
+                                        ui.selectable_value(source, name.clone(), name);
+                                    }
+                                });
+                            } else {
+                                ui.colored_label(theme::WARN, NO_NDI).on_hover_text(GET_NDI);
+                            }
                         }
                         Kind::Color { rgb } => {
                             ui.color_edit_button_srgb(rgb);
@@ -235,6 +258,22 @@ pub fn outputs(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+    }
+    ui.add_space(16.0);
+    ui.heading("Salidas por NDI®");
+    ui.label(RichText::new("Los demás equipos de la red las ven como «PixelSwitch Programa», «PixelSwitch AUX 1»… NDI® es una marca registrada de Vizrt NDI AB.").small().color(theme::MUTED));
+    if s.ndi.is_some() {
+        ui.horizontal(|ui| {
+            for bus in [Bus::Program, Bus::Preview, Bus::Multiview].into_iter().chain((1..=AUXES).map(Bus::Aux)) {
+                let mut on = s.ndi_outputs.contains(&bus);
+                if ui.checkbox(&mut on, bus_name(bus, &s)).changed() {
+                    app.send(Command::SetNdi { bus, on });
+                }
+            }
+        });
+    } else {
+        ui.colored_label(theme::WARN, format!("Sin NDI: {NO_NDI}."));
+        ui.colored_label(theme::MUTED, GET_NDI);
     }
     ui.add_space(16.0);
     ui.heading("Formato de la mesa");

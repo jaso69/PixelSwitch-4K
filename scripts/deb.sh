@@ -39,7 +39,7 @@ Architecture: $arch
 Maintainer: jaso69 <47602096+jaso69@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libs, libegl1, libwayland-client0, libwayland-egl1, libwayland-cursor0, libxkbcommon0, libvulkan1, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav
-Recommends: mesa-vulkan-drivers, gstreamer1.0-plugins-extra, gstreamer1.0-plugins-ugly, va-driver-all
+Recommends: mesa-vulkan-drivers, gstreamer1.0-plugins-extra, gstreamer1.0-plugins-ugly, va-driver-all, avahi-daemon, libavahi-client3
 Section: video
 Priority: optional
 Homepage: https://github.com/jaso69/PixelSwitch-4K

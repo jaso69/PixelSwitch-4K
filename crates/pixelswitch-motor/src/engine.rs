@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use tracing::{error, warn};
 use crate::control::{Client, Msg, line};
 use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target};
 use crate::input::{Input, lock};
+use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
 use crate::show::Show;
 
@@ -65,8 +66,14 @@ pub struct Engine {
     /// To the thread that owns the windows.
     outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>,
     shots: HashMap<Bus, Shot>,
+    /// None: there is no NDI on this computer.
+    finder: Option<Finder>,
+    sources: Vec<String>,
+    casts: Vec<Outgoing>,
     /// Compressed pictures come back through here.
-    pictures: (Sender<(Bus, Arc<str>)>, Receiver<(Bus, Arc<str>)>),
+    pictures: Receiver<(Bus, Arc<str>)>,
+    /// To the thread that compresses them: only one, so that they stay in order.
+    packer: SyncSender<(Bus, Vec<u8>)>,
     devices: (Sender<(u64, Vec<Device>)>, Receiver<(u64, Vec<Device>)>),
     pending: Arc<AtomicUsize>,
     stats: Stats,
@@ -87,10 +94,23 @@ impl Engine {
                 }
             }
         });
+        let (packer, to_pack) = sync_channel::<(Bus, Vec<u8>)>(4);
+        let (packed, pictures) = channel();
+        std::thread::spawn(move || {
+            while let Ok((bus, data)) = to_pack.recv() {
+                let rgb: Vec<u8> = data.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+                let mut jpeg = Vec::new();
+                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75).encode(&rgb, VIEW.0, VIEW.1, image::ExtendedColorType::Rgb8).is_ok() {
+                    let _ = packed.send((bus, line(&Event::Picture { bus, jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg) })));
+                }
+            }
+        });
         let Format { width, height, .. } = show.format;
+        // Before the inputs, which may need it.
+        let finder = Finder::start();
         let slots = show.inputs.iter().map(|i| Slot { input: Input::start(i.source.clone(), show.format, None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
         let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
-        Engine {
+        let mut engine = Engine {
             program: gpu.target(width, height),
             multiview: gpu.target(width, height),
             black: gpu.target(2, 2),
@@ -107,7 +127,11 @@ impl Engine {
             clients: BTreeMap::new(),
             outputs,
             shots: HashMap::new(),
-            pictures: channel(),
+            finder,
+            sources: Vec::new(),
+            casts: Vec::new(),
+            pictures,
+            packer,
             devices: channel(),
             pending: Arc::default(),
             stats,
@@ -115,6 +139,19 @@ impl Engine {
             made: 0,
             second: Instant::now(),
             last_state: None,
+        };
+        engine.cast();
+        engine
+    }
+
+    /// Starts sending what has to be sent by NDI, and stops the rest.
+    fn cast(&mut self) {
+        let wanted: &[Bus] = if self.finder.is_some() { &self.show.ndi } else { &[] };
+        self.casts.retain(|c| wanted.contains(&c.bus));
+        for bus in wanted {
+            if !self.casts.iter().any(|c| c.bus == *bus) {
+                self.casts.push(Outgoing::start(&self.gpu, *bus, self.show.format));
+            }
         }
     }
 
@@ -198,7 +235,15 @@ impl Engine {
         self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
         self.draw_multiview(&mut enc);
         self.start_shots(&mut enc, frame);
+        let mut casts = std::mem::take(&mut self.casts);
+        for c in &mut casts {
+            c.copy(&mut enc, self.target(c.bus));
+        }
         gpu.queue.submit([enc.finish()]);
+        for c in &mut casts {
+            c.submitted();
+        }
+        self.casts = casts;
         self.read_shots();
         self.pending.fetch_add(1, Ordering::AcqRel);
         let pending = self.pending.clone();
@@ -323,14 +368,8 @@ impl Engine {
             let data = shot.buffer.get_mapped_range(..).map(|d| d.to_vec());
             shot.buffer.unmap();
             let Ok(data) = data else { continue };
-            let (tx, bus) = (self.pictures.0.clone(), *bus);
-            std::thread::spawn(move || {
-                let rgb: Vec<u8> = data.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-                let mut jpeg = Vec::new();
-                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75).encode(&rgb, VIEW.0, VIEW.1, image::ExtendedColorType::Rgb8).is_ok() {
-                    let _ = tx.send((bus, line(&Event::Picture { bus, jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg) })));
-                }
-            });
+            // Full: it cannot keep up, and this one is not missed.
+            let _ = self.packer.try_send((*bus, data));
         }
     }
 
@@ -345,8 +384,9 @@ impl Engine {
             self.times.clear();
             self.made = 0;
             self.second = Instant::now();
+            self.sources = self.finder.as_ref().map(Finder::sources).unwrap_or_default();
         }
-        while let Ok((bus, text)) = self.pictures.1.try_recv() {
+        while let Ok((bus, text)) = self.pictures.try_recv() {
             self.clients.retain(|_, c| c.view != Some(bus) || !c.free() || c.send(text.clone()));
         }
         while let Ok((id, devices)) = self.devices.1.try_recv() {
@@ -397,6 +437,8 @@ impl Engine {
             ftb_level: m.ftb_level,
             aux: m.aux.clone(),
             outputs,
+            ndi: self.finder.is_some().then(|| self.sources.clone()),
+            ndi_outputs: self.show.ndi.clone(),
             stats: self.stats.clone(),
         }
     }
@@ -468,6 +510,16 @@ impl Engine {
                 };
                 (self.outputs)(self.show.outputs.clone());
             }
+            Command::SetNdi { bus, on } => {
+                if on && self.finder.is_none() {
+                    return Err("este equipo no tiene la librería de NDI".into());
+                }
+                self.show.ndi.retain(|b| *b != bus);
+                if on {
+                    self.show.ndi.push(bus);
+                }
+                self.cast();
+            }
             Command::SetFormat { format } => {
                 if !format.valid() {
                     return Err("formato no válido".into());
@@ -499,6 +551,8 @@ impl Engine {
         let Format { width, height, .. } = self.show.format;
         self.program = self.gpu.target(width, height);
         self.multiview = self.gpu.target(width, height);
+        self.casts.clear();
+        self.cast();
         self.mix = Mix::new(&self.gpu);
         self.labels.clear();
         let before = std::mem::take(&mut self.slots);

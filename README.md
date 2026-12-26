@@ -17,6 +17,27 @@ Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hace
 En Fedora, los vídeos y cámaras H.264/H.265 pueden necesitar los códecs de
 [RPM Fusion](https://rpmfusion.org/Configuration).
 
+## NDI®
+
+Opcional. La librería de NDI es propietaria y no viene con PixelSwitch: cada equipo la
+instala aceptando su licencia. Con el [SDK de NDI para Linux](https://ndi.video/for-developers/ndi-sdk/)
+descargado y extraído:
+
+```sh
+sudo cp -P "NDI SDK for Linux/lib/x86_64-linux-gnu/"libndi.so* /usr/local/lib/ && sudo ldconfig
+sudo systemctl enable --now avahi-daemon    # con él se encuentran los equipos en la red
+```
+
+También vale dejar el SDK extraído en `~/ndi`, o indicar la carpeta de la librería en
+`NDI_RUNTIME_DIR_V6`. Al volver a arrancar la mesa, las fuentes de la red aparecen en
+«Entradas» → «NDI®», y en «Salidas y formato» se elige qué se envía. Un cortafuegos tiene que
+dejar pasar mDNS (UDP 5353) y los puertos de NDI (del 5960 en adelante).
+
+Sin compresión HX de por medio, cada señal 1080p50 ocupa más de 100 Mb/s: red de cable y de gigabit.
+No hay sonido todavía.
+
+NDI® es una marca registrada de Vizrt NDI AB. Este proyecto no es de NDI ni está avalado por ellos.
+
 ## Compilar y arrancar
 
 ```sh
@@ -45,15 +66,16 @@ El registro del motor queda en `~/.local/state/pixelswitch/motor.log`.
 Un clic en una entrada del multiview la pone en previo.
 En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pegar.
 
-## Qué hace (fase 1)
+## Qué hace
 
-- 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, red (RTSP, SRT…), color, barras y movimiento.
+- 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, red (RTSP, SRT…), NDI, color, barras y movimiento.
 - PGM/PVW, CUT, AUTO, palanca, fundido a negro, 5 transiciones, 4 auxiliares y multiview.
+- Programa, previo, multiview y auxiliares se pueden enviar por NDI.
 - Cada monitor muestra la señal que se elija. Se pueden conectar y desconectar en marcha.
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
-Pendiente: NDI y DeckLink; PiP, chroma, rótulos y memorias; audio, grabación y emisión;
+Pendiente: DeckLink; PiP, chroma, rótulos y memorias; audio, grabación y emisión;
 MIDI/Stream Deck, contraseña para el control por red.
 
 ## Control desde otros sistemas
@@ -65,7 +87,7 @@ printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
 Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`,
-`set_input`, `set_output`, `set_format`, `scan`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
+`set_input`, `set_output`, `set_ndi`, `set_format`, `scan`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
 
@@ -79,6 +101,7 @@ sus contraseñas: solo en redes de confianza.
 - `pixelswitch-motor/src/input.rs`: un hilo por entrada con su *pipeline* de GStreamer; deja el último fotograma.
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.
+- `ndi.rs`: fuentes de la red y envío. Recibe y envía el plugin de GStreamer, que carga la librería en marcha.
 - `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto.
 - `pixelswitch-hw`: copia de la detección de RPG-Wall (0.1.33). No hay ninguna dependencia de ese proyecto.
 
