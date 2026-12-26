@@ -16,7 +16,8 @@ use pixelswitch_proto::{Bus, Format};
 use tracing::{info, warn};
 
 use crate::gpu::{Gpu, Target};
-use crate::input::lock;
+use crate::input::{Running, lock};
+use crate::sound::{self, Tap};
 
 const LIBRARY: &str = "libndi.so.6";
 const PLACE: &str = "NDI_RUNTIME_DIR_V6";
@@ -100,7 +101,7 @@ pub struct Outgoing {
 }
 
 impl Outgoing {
-    pub fn start(gpu: &Gpu, bus: Bus, format: Format) -> Outgoing {
+    pub fn start(gpu: &Gpu, bus: Bus, format: Format, tap: Tap) -> Outgoing {
         let (free_tx, free) = channel();
         let (full, full_rx) = channel();
         for _ in 0..BUFFERS {
@@ -111,7 +112,7 @@ impl Outgoing {
                 mapped_at_creation: false,
             }));
         }
-        std::thread::spawn(move || send(bus, format, &full_rx, &free_tx));
+        std::thread::spawn(move || send(bus, format, &tap, &full_rx, &free_tx));
         Outgoing { bus, free, copied: None, full: Arc::new(Mutex::new(full)) }
     }
 
@@ -140,10 +141,10 @@ fn stride(width: u32) -> u32 {
     (width * 4).next_multiple_of(256)
 }
 
-fn send(bus: Bus, format: Format, full: &Receiver<wgpu::Buffer>, free: &Sender<wgpu::Buffer>) {
+fn send(bus: Bus, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>, free: &Sender<wgpu::Buffer>) {
     let name = name(bus);
     loop {
-        match transmit(&name, format, full, free) {
+        match transmit(&name, format, tap, full, free) {
             Ok(()) => return,
             Err(e) => warn!("NDI «{name}»: {e:#}"),
         }
@@ -163,13 +164,7 @@ fn send(bus: Bus, format: Format, full: &Receiver<wgpu::Buffer>, free: &Sender<w
 }
 
 /// Ok: the output has been closed.
-fn transmit(name: &str, format: Format, full: &Receiver<wgpu::Buffer>, free: &Sender<wgpu::Buffer>) -> anyhow::Result<()> {
-    struct Running(gst::Pipeline);
-    impl Drop for Running {
-        fn drop(&mut self) {
-            let _ = self.0.set_state(gst::State::Null);
-        }
-    }
+fn transmit(name: &str, format: Format, tap: &Tap, full: &Receiver<wgpu::Buffer>, free: &Sender<wgpu::Buffer>) -> anyhow::Result<()> {
     let fps = gst::Fraction::new(format.fps.0 as i32, format.fps.1 as i32);
     let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Rgbx, format.width, format.height).fps(fps).build()?;
     let src = gst_app::AppSrc::builder()
@@ -182,10 +177,24 @@ fn transmit(name: &str, format: Format, full: &Receiver<wgpu::Buffer>, free: &Se
         .build();
     let sink = gst::ElementFactory::make("ndisink").property("ndi-name", name).property("sync", false).build()?;
     let pipeline = Running(gst::Pipeline::new());
-    pipeline.0.add_many([src.upcast_ref(), &sink])?;
-    src.link(&sink)?;
+    // It puts with each picture the sound that goes with it.
+    let combiner = gst::ElementFactory::make("ndisinkcombiner").build()?;
+    let heard = sound::sender();
+    pipeline.0.add_many([src.upcast_ref(), heard.upcast_ref(), &combiner, &sink])?;
+    src.link_pads(None, &combiner, Some("video"))?;
+    heard.link_pads(None, &combiner, Some("audio"))?;
+    combiner.link(&sink)?;
     pipeline.0.set_state(gst::State::Playing).context("no arranca")?;
     info!("NDI: se envía «{name}»");
+    let blocks = tap.open();
+    // It ends with the pipeline, which then takes nothing more.
+    std::thread::spawn(move || {
+        while let Ok(b) = blocks.recv() {
+            if heard.push_buffer(sound::buffer(&b)).is_err() {
+                return;
+            }
+        }
+    });
     let messages = pipeline.0.bus().context("sin bus")?;
     let row = format.width as usize * 4;
     while let Ok(b) = full.recv() {

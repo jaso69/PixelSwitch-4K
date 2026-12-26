@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, Signal, State, Stats, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, Signal, State, Stats, multiview};
 use tracing::{error, warn};
 
 use crate::control::{Client, Msg, line};
@@ -17,11 +18,13 @@ use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target};
 use crate::input::{Input, lock};
 use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
-use crate::show::Show;
+use crate::show::{self, Show};
+use crate::sound::{Sound, howls, on_air};
 
 /// Size and pace of the live picture for the interfaces.
 const VIEW: (u32, u32) = (960, 540);
 const VIEW_FPS: f64 = 15.0;
+const METER_FPS: f64 = 20.0;
 /// Frames the GPU may have pending: with more, it cannot keep up.
 const PENDING: usize = 3;
 const SAVE_AFTER: Duration = Duration::from_millis(500);
@@ -51,8 +54,9 @@ pub struct Engine {
     gpu: Arc<Gpu>,
     stage: Arc<Stage>,
     show: Show,
-    path: PathBuf,
     saver: Sender<Show>,
+    /// Ends when there is no more to save.
+    saving: JoinHandle<()>,
     /// Changed, and not saved yet.
     dirty: Option<Instant>,
     slots: Vec<Slot>,
@@ -70,11 +74,13 @@ pub struct Engine {
     finder: Option<Finder>,
     sources: Vec<String>,
     casts: Vec<Outgoing>,
+    sound: Sound,
     /// Compressed pictures come back through here.
     pictures: Receiver<(Bus, Arc<str>)>,
     /// To the thread that compresses them: only one, so that they stay in order.
     packer: SyncSender<(Bus, Vec<u8>)>,
-    devices: (Sender<(u64, Vec<Device>)>, Receiver<(u64, Vec<Device>)>),
+    /// Whom to tell what has been found.
+    devices: (Sender<(u64, Event)>, Receiver<(u64, Event)>),
     pending: Arc<AtomicUsize>,
     stats: Stats,
     times: Vec<Duration>,
@@ -88,8 +94,8 @@ pub struct Engine {
 impl Engine {
     pub fn new(gpu: Arc<Gpu>, stage: Arc<Stage>, show: Show, path: PathBuf, outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>) -> Engine {
         let (saver, to_save) = channel::<Show>();
-        let file = path.clone();
-        std::thread::spawn(move || {
+        let file = path;
+        let saving = std::thread::spawn(move || {
             while let Ok(show) = to_save.recv() {
                 if let Err(e) = show.save(&file) {
                     error!("no se puede guardar {}: {e:#}", file.display());
@@ -110,7 +116,8 @@ impl Engine {
         let Format { width, height, .. } = show.format;
         // Before the inputs, which may need it.
         let finder = Finder::start();
-        let slots = show.inputs.iter().map(|i| Slot { input: Input::start(i.source.clone(), show.format, None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
+        let sound = Sound::start(&show.audio);
+        let slots = show.inputs.iter().enumerate().map(|(n, i)| Slot { input: Input::start(i.source.clone(), show.format, sound.feed(n), None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
         let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
         let mut engine = Engine {
             program: gpu.target(width, height),
@@ -120,8 +127,8 @@ impl Engine {
             gpu,
             stage,
             show,
-            path,
             saver,
+            saving,
             dirty: None,
             slots,
             labels: HashMap::new(),
@@ -132,6 +139,7 @@ impl Engine {
             finder,
             sources: Vec::new(),
             casts: Vec::new(),
+            sound,
             pictures,
             packer,
             devices: channel(),
@@ -153,7 +161,7 @@ impl Engine {
         self.casts.retain(|c| wanted.contains(&c.bus));
         for bus in wanted {
             if !self.casts.iter().any(|c| c.bus == *bus) {
-                self.casts.push(Outgoing::start(&self.gpu, *bus, self.show.format));
+                self.casts.push(Outgoing::start(&self.gpu, *bus, self.show.format, self.sound.tap()));
             }
         }
     }
@@ -174,9 +182,12 @@ impl Engine {
                     self.message(msg);
                 }
                 if quit || self.over {
-                    if self.dirty.is_some() && let Err(e) = self.show.save(&self.path) {
-                        error!("no se puede guardar: {e:#}");
+                    if self.dirty.is_some() {
+                        let _ = self.saver.send(self.show.clone());
                     }
+                    let Engine { saver, saving, .. } = self;
+                    drop(saver);
+                    let _ = saving.join();
                     return;
                 }
             }
@@ -236,6 +247,7 @@ impl Engine {
             }
         }
         let m = &self.show.mixer;
+        self.sound.air(on_air(m.program, m.preview, m.position, m.ftb_level));
         let (from, to) = (m.program - 1, m.preview - 1);
         self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
         self.draw_multiview(&mut enc);
@@ -394,8 +406,15 @@ impl Engine {
         while let Ok((bus, text)) = self.pictures.try_recv() {
             self.clients.retain(|_, c| c.view != Some(bus) || !c.free() || c.send(text.clone()));
         }
-        while let Ok((id, devices)) = self.devices.1.try_recv() {
-            self.tell(id, &Event::Devices { devices });
+        while let Ok((id, found)) = self.devices.1.try_recv() {
+            self.tell(id, &found);
+        }
+        let every = (self.show.format.rate() / METER_FPS).round().max(1.0) as u64;
+        if frame.is_multiple_of(every) && self.clients.values().any(|c| c.meters) {
+            let mut channels = self.sound.levels();
+            let master = channels.pop().unwrap_or_default();
+            let text = line(&Event::Levels { channels, master });
+            self.clients.retain(|_, c| !c.meters || !c.free() || c.send(text.clone()));
         }
         if !self.clients.is_empty() && frame.is_multiple_of(2) {
             let state = self.state();
@@ -444,6 +463,8 @@ impl Engine {
             outputs,
             ndi: self.finder.is_some().then(|| self.sources.clone()),
             ndi_outputs: self.show.ndi.clone(),
+            audio: self.show.audio.clone(),
+            audio_trouble: self.sound.trouble(),
             stats: self.stats.clone(),
         }
     }
@@ -512,7 +533,7 @@ impl Engine {
                 if config.source != source {
                     let idle = Input::idle();
                     let before = std::mem::replace(&mut slot.input, idle);
-                    slot.input = Input::start(source.clone(), self.show.format, Some(before));
+                    slot.input = Input::start(source.clone(), self.show.format, self.sound.feed(input - 1), Some(before));
                 }
                 *config = InputConfig { name: name.chars().take(40).collect(), source };
             }
@@ -533,6 +554,27 @@ impl Engine {
                 }
                 self.cast();
             }
+            Command::SetAudio { channel, audio } => {
+                let mut new = self.show.audio.clone();
+                *channel.checked_sub(1).and_then(|i| new.channels.get_mut(i)).ok_or_else(|| format!("no existe el canal de sonido {channel}"))? = audio;
+                self.set_sound(new)?;
+            }
+            Command::Master { gain_db, mute } => {
+                self.set_sound(Audio { master_db: gain_db, mute, ..self.show.audio.clone() })?;
+            }
+            Command::SetSoundOutput { device, on } => {
+                let mut new = self.show.audio.clone();
+                new.outputs.retain(|d| *d != device);
+                if on {
+                    new.outputs.push(device);
+                }
+                self.set_sound(new)?;
+            }
+            Command::Meters { on } => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.meters = on;
+                }
+            }
             Command::SetFormat { format } => {
                 if !format.valid() {
                     return Err("formato no válido".into());
@@ -546,7 +588,8 @@ impl Engine {
                 let tx = self.devices.0.clone();
                 std::thread::spawn(move || {
                     let found = pixelswitch_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats })).collect();
-                    let _ = tx.send((id, found));
+                    let (sound_inputs, sound_outputs) = crate::sound::devices();
+                    let _ = tx.send((id, Event::Devices { devices: found, sound_inputs, sound_outputs }));
                 });
             }
             Command::Quit => return Err("el motor solo se apaga desde su propio equipo".into()),
@@ -556,6 +599,16 @@ impl Engine {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn set_sound(&mut self, mut new: Audio) -> Result<(), String> {
+        show::repair(&mut new);
+        if howls(&new) {
+            return Err("ese canal escucha la propia salida de la mesa: se acoplaría".into());
+        }
+        self.sound.set(&new);
+        self.show.audio = new;
         Ok(())
     }
 
@@ -572,7 +625,8 @@ impl Engine {
         self.slots = before
             .into_iter()
             .zip(&self.show.inputs)
-            .map(|(s, c)| Slot { input: Input::start(c.source.clone(), self.show.format, Some(s.input)), picture: Picture::new(&self.gpu, width, height), lit: false })
+            .enumerate()
+            .map(|(n, (s, c))| Slot { input: Input::start(c.source.clone(), self.show.format, self.sound.feed(n), Some(s.input)), picture: Picture::new(&self.gpu, width, height), lit: false })
             .collect();
     }
 }

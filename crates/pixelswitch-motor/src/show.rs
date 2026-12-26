@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use pixelswitch_proto::{Bus, Format, INPUTS, InputConfig, Kind, Pattern};
+use pixelswitch_proto::{Audio, Bus, CHANNELS, DELAY_MAX_MS, GAIN_MAX_DB, SILENCE_DB, Format, INPUTS, InputConfig, Kind, Pattern};
 use serde::{Deserialize, Serialize};
 
 use crate::mixer::Mixer;
@@ -22,6 +22,7 @@ pub struct Show {
     pub outputs: BTreeMap<String, Bus>,
     /// What is sent by NDI.
     pub ndi: Vec<Bus>,
+    pub audio: Audio,
     pub mixer: Mixer,
 }
 
@@ -34,7 +35,17 @@ impl Default for Show {
         ];
         inputs.resize_with(INPUTS, Default::default);
         // No outputs: the first time, no monitor is taken without asking.
-        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), mixer: Mixer::default() }
+        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), audio: Audio::default(), mixer: Mixer::default() }
+    }
+}
+
+/// Within what the faders reach, whatever is asked for.
+pub fn repair(a: &mut Audio) {
+    a.master_db = a.master_db.clamp(SILENCE_DB, GAIN_MAX_DB);
+    for c in &mut a.channels {
+        c.gain_db = c.gain_db.clamp(SILENCE_DB, GAIN_MAX_DB);
+        c.delay_ms = c.delay_ms.min(DELAY_MAX_MS);
+        c.device = c.device.take().filter(|d| !d.is_empty());
     }
 }
 
@@ -57,6 +68,8 @@ impl Show {
         let mut show: Show = serde_json::from_slice(&text).with_context(|| format!("{} no se entiende; corrígelo o quítalo", path.display()))?;
         show.inputs.resize_with(INPUTS, Default::default);
         show.mixer.repair();
+        show.audio.channels.resize_with(CHANNELS, Default::default);
+        repair(&mut show.audio);
         if !show.format.valid() {
             show.format = Format::default();
         }

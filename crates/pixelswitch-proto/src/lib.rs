@@ -2,6 +2,7 @@
 //! per line over TCP, both ways. Inputs and auxiliaries are numbered from 1, as on the
 //! buttons, so that a room controller can be programmed by reading the panel.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -9,6 +10,12 @@ use serde::{Deserialize, Serialize};
 
 pub const INPUTS: usize = 8;
 pub const AUXES: usize = 4;
+/// Sound channels: one for each input, and two of their own.
+pub const CHANNELS: usize = INPUTS + 2;
+/// A fader down here is closed.
+pub const SILENCE_DB: f32 = -60.0;
+pub const GAIN_MAX_DB: f32 = 12.0;
+pub const DELAY_MAX_MS: u32 = 1000;
 pub const PORT: u16 = 7410;
 pub const MAX_MS: u32 = 10_000;
 
@@ -166,6 +173,49 @@ impl Effect {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMode {
+    Off,
+    On,
+    /// Heard when its input is on air. In a channel without a picture, the same as `On`.
+    #[default]
+    Follow,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioChannel {
+    pub mode: AudioMode,
+    pub gain_db: f32,
+    pub delay_ms: u32,
+    /// A sound device; None: the sound that comes with the input's picture.
+    pub device: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audio {
+    /// The inputs', and then the two of their own.
+    pub channels: Vec<AudioChannel>,
+    pub master_db: f32,
+    pub mute: bool,
+    /// Sound devices the mix goes to.
+    pub outputs: Vec<String>,
+}
+
+impl Default for Audio {
+    fn default() -> Audio {
+        Audio { channels: vec![AudioChannel::default(); CHANNELS], master_db: 0.0, mute: false, outputs: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundDevice {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Signal {
@@ -231,6 +281,11 @@ pub struct State {
     /// The buses sent by NDI.
     #[serde(default)]
     pub ndi_outputs: Vec<Bus>,
+    #[serde(default)]
+    pub audio: Audio,
+    /// Sound devices that do not work, and why.
+    #[serde(default)]
+    pub audio_trouble: BTreeMap<String, String>,
     pub stats: Stats,
 }
 
@@ -251,8 +306,15 @@ pub enum Command {
     SetOutput { monitor: String, bus: Option<Bus> },
     /// Sends a bus by NDI, or stops sending it.
     SetNdi { bus: Bus, on: bool },
+    /// Everything about a sound channel: 1 to 8, the inputs'; 9 and 10, the others.
+    SetAudio { channel: usize, #[serde(flatten)] audio: AudioChannel },
+    Master { gain_db: f32, mute: bool },
+    /// Sends the sound to a device, or stops sending it.
+    SetSoundOutput { device: String, on: bool },
+    /// Sound levels for this connection, in `levels`.
+    Meters { on: bool },
     SetFormat { format: Format },
-    /// Looks for capture cards; answered with `devices`.
+    /// Looks for capture cards and sound devices; answered with `devices`.
     Scan,
     /// Live picture of a bus for this connection (None: no more).
     View { bus: Option<Bus> },
@@ -271,7 +333,15 @@ pub struct Device {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     State(Box<State>),
-    Devices { devices: Vec<Device> },
+    Devices {
+        devices: Vec<Device>,
+        #[serde(default)]
+        sound_inputs: Vec<SoundDevice>,
+        #[serde(default)]
+        sound_outputs: Vec<SoundDevice>,
+    },
+    /// Highest since the last ones, in dB, left and right: the channels, and the mix.
+    Levels { channels: Vec<[f32; 2]>, master: [f32; 2] },
     /// JPEG in base64.
     Picture { bus: Bus, jpeg: String },
     Error { message: String },
@@ -307,6 +377,10 @@ mod tests {
         assert_eq!(parse(r#"{"cmd":"cut"}"#), Command::Cut);
         assert_eq!(parse(r#"{"cmd":"preview","input":3}"#), Command::Preview { input: 3 });
         assert_eq!(parse(r#"{"cmd":"set_output","monitor":"HDMI-A-1","bus":"aux2"}"#), Command::SetOutput { monitor: "HDMI-A-1".into(), bus: Some(Bus::Aux(2)) });
+        assert_eq!(
+            parse(r#"{"cmd":"set_audio","channel":9,"mode":"on","gain_db":-6}"#),
+            Command::SetAudio { channel: 9, audio: AudioChannel { mode: AudioMode::On, gain_db: -6.0, ..Default::default() } }
+        );
         assert_eq!(parse(r#"{"cmd":"set_ndi","bus":"program","on":true}"#), Command::SetNdi { bus: Bus::Program, on: true });
         assert_eq!(parse(r#"{"cmd":"set_input","input":1,"name":"A","source":{"type":"capture","device":"/dev/video0"}}"#), Command::SetInput { input: 1, name: "A".into(), source: Kind::Capture { device: "/dev/video0".into() } });
     }

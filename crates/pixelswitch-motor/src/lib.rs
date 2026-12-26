@@ -3,12 +3,14 @@
 
 mod control;
 mod engine;
+mod feed;
 mod gpu;
 mod input;
 mod mixer;
 mod ndi;
 mod output;
 mod show;
+mod sound;
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -186,7 +188,23 @@ impl ApplicationHandler<Wake> for App {
     }
 }
 
-pub fn run(args: Args) -> anyhow::Result<()> {
+/// The engine, until it is turned off or fails. The process ends here, and at once: on
+/// ending in the usual way, NVIDIA's decoder waits for a thread of its own that is no
+/// longer there, and an engine that never ends is neither off nor started again.
+pub fn run(args: Args) -> ! {
+    let code = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(args))) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            eprintln!("Error: {e:?}");
+            1
+        }
+        Err(_) => 101,
+    };
+    // SAFETY: nothing is left to do: the settings are saved, and output is not kept waiting.
+    unsafe { libc::_exit(code) }
+}
+
+fn work(args: Args) -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu_hal=error,wgpu_core=warn,naga=warn".into())).init();
     ndi::prepare();
     gstreamer::init()?;

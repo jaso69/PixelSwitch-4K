@@ -16,6 +16,9 @@ use gstreamer_video as gst_video;
 use pixelswitch_proto::{Format, Kind, Pattern, Signal};
 use tracing::{info, warn};
 
+use crate::feed::Feed;
+use crate::sound::{self, Pace};
+
 /// Without frames for this long, a live source has lost its signal.
 const SILENCE: Duration = Duration::from_secs(2);
 /// And after this long it is started again.
@@ -81,7 +84,7 @@ pub struct Input {
 impl Input {
     /// `before`: what the input had until now; it is let go first, since a capture card
     /// can only be opened once.
-    pub fn start(kind: Kind, format: Format, mut before: Option<Input>) -> Input {
+    pub fn start(kind: Kind, format: Format, sound: Arc<Feed>, mut before: Option<Input>) -> Input {
         let shared = Arc::new(Shared {
             frame: Mutex::new(None),
             status: Mutex::new(Status { signal: if kind == Kind::None { Signal::Empty } else { Signal::Connecting }, info: String::new(), last: Instant::now() }),
@@ -96,7 +99,8 @@ impl Input {
             if let Some(t) = before.as_mut().and_then(|b| b.thread.take()) {
                 let _ = t.join();
             }
-            run(&kind, format, &mine);
+            sound.reset();
+            run(&kind, format, &sound, &mine);
         });
         Input { shared, thread: Some(thread) }
     }
@@ -130,7 +134,7 @@ impl Drop for Input {
     }
 }
 
-fn run(kind: &Kind, format: Format, shared: &Arc<Shared>) {
+fn run(kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &Arc<Shared>) {
     let mut wait = Duration::from_secs(1);
     // How to ask for a camera's tracks (see `whole_paths`).
     let mut whole = false;
@@ -151,7 +155,7 @@ fn run(kind: &Kind, format: Format, shared: &Arc<Shared>) {
                 }
                 Err(e) => e,
             },
-            _ => match play(kind, format, whole, shared) {
+            _ => match play(kind, format, whole, sound, shared) {
                 Ok(()) => return,
                 Err(e) => {
                     let camera = matches!(kind, Kind::Stream { uri } if uri.starts_with("rtsp"));
@@ -229,7 +233,7 @@ fn choose_capture(available: &gst::Caps, format: Format) -> Option<gst::Caps> {
 }
 
 /// Builds the pipeline up to the sink; true if its frames come at their own pace (live).
-fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyhow::Result<bool> {
+fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Element, sound: &Arc<Feed>) -> anyhow::Result<bool> {
     match kind {
         Kind::Pattern { pattern } => {
             let src = make("videotestsrc")?;
@@ -269,16 +273,16 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             pipeline.add_many([&filter, &decode, &convert, &deinterlace, sink])?;
             gst::Element::link_many([&src, &filter, &decode])?;
             gst::Element::link_many([&deinterlace, &convert, sink])?;
-            link_video(&decode, &deinterlace);
+            link(&decode, &deinterlace, None);
             Ok(true)
         }
         Kind::Video { path } => {
             let uri = gst::glib::filename_to_uri(path, None).context("ruta no válida (tiene que ser completa)")?;
-            decode_uri(&uri, false, pipeline, sink)?;
+            decode_uri(&uri, false, pipeline, sink, sound)?;
             Ok(false)
         }
         Kind::Stream { uri } => {
-            decode_uri(uri, whole, pipeline, sink)?;
+            decode_uri(uri, whole, pipeline, sink, sound)?;
             Ok(true)
         }
         Kind::Ndi { source } => {
@@ -294,14 +298,14 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             // Where it looks for its library.
             src.set_state(gst::State::Ready).context("este equipo no tiene la librería de NDI")?;
             gst::Element::link_many([&deinterlace, &convert, sink])?;
-            link_video(&demux, &deinterlace);
+            link(&demux, &deinterlace, Some((sound.clone(), Pace::Arrival)));
             Ok(true)
         }
         Kind::None | Kind::Color { .. } | Kind::Image { .. } => anyhow::bail!("no es vídeo"),
     }
 }
 
-fn decode_uri(uri: &str, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Element) -> anyhow::Result<()> {
+fn decode_uri(uri: &str, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Element, sound: &Arc<Feed>) -> anyhow::Result<()> {
     let src = make("uridecodebin")?;
     src.set_property("uri", uri);
     let address = uri.to_string();
@@ -322,7 +326,7 @@ fn decode_uri(uri: &str, whole: bool, pipeline: &gst::Pipeline, sink: &gst::Elem
     let deinterlace = make("deinterlace")?;
     pipeline.add_many([&src, &deinterlace, &convert, sink])?;
     gst::Element::link_many([&deinterlace, &convert, sink])?;
-    link_video(&src, &deinterlace);
+    link(&src, &deinterlace, Some((sound.clone(), if uri.starts_with("file:") { Pace::File } else { Pace::Stream })));
     Ok(())
 }
 
@@ -362,13 +366,17 @@ fn track_base(address: &str) -> String {
     format!("{scheme}://{}", rest[from..].trim_end_matches('/'))
 }
 
-/// Joins the first video a decoder finds to `next`. The rest (sound, for now) goes to
-/// sinks that throw it away: left loose, it would stop the pipeline.
-fn link_video(decoder: &gst::Element, next: &gst::Element) {
+/// Joins the first video a decoder finds to `next`, and the first sound to its feed (which
+/// says too when it is given). The rest goes to sinks that
+/// throw it away: left loose, it would stop the pipeline.
+fn link(decoder: &gst::Element, next: &gst::Element, sound: Option<(Arc<Feed>, Pace)>) {
+    let sound = Mutex::new(sound);
     let next = next.downgrade();
     decoder.connect_pad_added(move |decoder, pad| {
         let Some(next) = next.upgrade() else { return };
-        let video = pad.current_caps().unwrap_or_else(|| pad.query_caps(None)).structure(0).is_some_and(|s| s.name().starts_with("video/"));
+        let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
+        let is = |what: &str| caps.structure(0).is_some_and(|s| s.name().starts_with(what));
+        let video = is("video/");
         let Some(entry) = next.static_pad("sink") else { return };
         if video && !entry.is_linked() {
             if let Err(e) = pad.link(&entry) {
@@ -377,6 +385,17 @@ fn link_video(decoder: &gst::Element, next: &gst::Element) {
             return;
         }
         let Some(pipeline) = decoder.parent().and_then(|p| p.downcast::<gst::Bin>().ok()) else { return };
+        if is("audio/") && let Some((feed, pace)) = lock(&sound).take() {
+            match sound::receiver(&pipeline, &feed, pace) {
+                Ok(first) => {
+                    if let Some(Err(e)) = first.static_pad("sink").map(|entry| pad.link(&entry)) {
+                        warn!("no se puede unir el sonido: {e}");
+                    }
+                    return;
+                }
+                Err(e) => warn!("sin sonido: {e:#}"),
+            }
+        }
         let Ok(waste) = gst::ElementFactory::make("fakesink").property("sync", false).property("async", false).build() else { return };
         if pipeline.add(&waste).is_ok() && waste.sync_state_with_parent().is_ok() && let Some(entry) = waste.static_pad("sink") {
             let _ = pad.link(&entry);
@@ -385,7 +404,7 @@ fn link_video(decoder: &gst::Element, next: &gst::Element) {
 }
 
 /// Stops the pipeline however the function that made it ends.
-struct Running(gst::Pipeline);
+pub struct Running(pub gst::Pipeline);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -401,7 +420,7 @@ fn describe(info: &gst_video::VideoInfo) -> String {
 }
 
 /// Plays until it fails (error) or the input closes (Ok).
-fn play(kind: &Kind, format: Format, whole: bool, shared: &Arc<Shared>) -> anyhow::Result<()> {
+fn play(kind: &Kind, format: Format, whole: bool, sound: &Arc<Feed>, shared: &Arc<Shared>) -> anyhow::Result<()> {
     let pipeline = Running(gst::Pipeline::new());
     let mut caps = gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Nv12).build();
     caps.merge(gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Bgrx).build());
@@ -435,10 +454,19 @@ fn play(kind: &Kind, format: Format, whole: bool, shared: &Arc<Shared>) -> anyho
                 .build(),
         )
         .build();
-    let live = build(kind, format, whole, &pipeline.0, sink.upcast_ref())?;
+    let live = build(kind, format, whole, &pipeline.0, sink.upcast_ref(), sound)?;
     lock(&shared.status).last = Instant::now();
-    pipeline.0.set_state(gst::State::Playing).context("no arranca")?;
+    if !live {
+        // Not until picture and sound are ready: otherwise one starts ahead of the other.
+        pipeline.0.set_state(gst::State::Paused).context("no arranca")?;
+        while !shared.stopped() && lock(&shared.status).last.elapsed() < RESTART && pipeline.0.state(gst::ClockTime::from_mseconds(100)).0 == Ok(gst::StateChangeSuccess::Async) {}
+    }
+    // If something has failed, the bus says it better.
+    let started = pipeline.0.set_state(gst::State::Playing);
     let bus = pipeline.0.bus().context("sin bus")?;
+    if started.is_err() && !bus.have_pending() {
+        anyhow::bail!("no arranca");
+    }
     while !shared.stopped() {
         if let Some(m) = bus.timed_pop_filtered(gst::ClockTime::from_mseconds(100), &[gst::MessageType::Error, gst::MessageType::Eos]) {
             match m.view() {

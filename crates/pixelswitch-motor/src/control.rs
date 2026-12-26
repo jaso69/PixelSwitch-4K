@@ -32,6 +32,8 @@ pub struct Client {
     /// Lines waiting to be written.
     waiting: Arc<AtomicUsize>,
     pub view: Option<Bus>,
+    /// It wants the sound levels.
+    pub meters: bool,
     /// It is on this computer.
     pub local: bool,
 }
@@ -91,7 +93,7 @@ fn welcome(stream: TcpStream, id: u64, tx: &Sender<Msg>) -> anyhow::Result<()> {
     let local = stream.peer_addr()?.ip().to_canonical().is_loopback();
     let (out, lines) = sync_channel(64);
     let waiting = Arc::new(AtomicUsize::new(0));
-    tx.send(Msg::Join(id, Client { out, stream, waiting: waiting.clone(), view: None, local }))?;
+    tx.send(Msg::Join(id, Client { out, stream, waiting: waiting.clone(), view: None, meters: false, local }))?;
     std::thread::spawn(move || write(writer, &lines, &waiting));
     let tx = tx.clone();
     std::thread::spawn(move || {

@@ -5,18 +5,20 @@
 mod motor;
 mod net;
 mod setup;
+mod sound;
 mod theme;
 
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
-use pixelswitch_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, State, multiview};
+use pixelswitch_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, SoundDevice, State, multiview};
 use net::{Link, Net};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Mixer,
     Inputs,
+    Sound,
     Outputs,
 }
 
@@ -30,6 +32,9 @@ pub struct App {
     pub state: Option<State>,
     picture: Option<TextureHandle>,
     pub devices: Vec<Device>,
+    pub sound_inputs: Vec<SoundDevice>,
+    pub sound_outputs: Vec<SoundDevice>,
+    pub meters: sound::Meters,
     message: Option<(String, Instant)>,
     page: Page,
     /// The lever goes back and forth, as a real one: which end is the start now.
@@ -64,7 +69,7 @@ enum Only {
 fn main() -> anyhow::Result<()> {
     let cli = <Cli as clap::Parser>::parse();
     match cli.only {
-        Some(Only::Motor(args)) => return pixelswitch_motor::run(args),
+        Some(Only::Motor(args)) => pixelswitch_motor::run(args),
         Some(Only::Apagar) => return motor::turn_off(),
         None => {}
     }
@@ -90,6 +95,9 @@ fn main() -> anyhow::Result<()> {
                 state: None,
                 picture: None,
                 devices: Vec::new(),
+                sound_inputs: Vec::new(),
+                sound_outputs: Vec::new(),
+                meters: Default::default(),
                 message: None,
                 page: Page::Mixer,
                 lever_up: false,
@@ -134,7 +142,8 @@ impl App {
         while let Ok(msg) = self.link.rx.try_recv() {
             match msg {
                 Net::State(s) => self.state = Some(*s),
-                Net::Devices(d) => self.devices = d,
+                Net::Devices(video, into, out) => (self.devices, self.sound_inputs, self.sound_outputs) = (video, into, out),
+                Net::Levels(channels, master) => self.meters.take(channels, master),
                 Net::Error(e) => self.message = Some((e, Instant::now())),
                 Net::Gone => {
                     self.state = None;
@@ -153,11 +162,11 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("Entradas", Page::Inputs), ("Salidas y formato", Page::Outputs)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
-                    if page == Page::Inputs {
+                    if matches!(page, Page::Inputs | Page::Sound) {
                         self.send(Command::Scan);
                     }
                 }
@@ -171,6 +180,7 @@ impl App {
                 let slow = s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0;
                 ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost))
                     .on_hover_text(format!("{}\n{} ms por fotograma, {} el peor", s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
+                sound::small_meter(ui, &self.meters, s.audio.mute);
             });
         });
     }
@@ -396,6 +406,7 @@ impl eframe::App for App {
             match self.page {
                 Page::Mixer => self.mixer(ui),
                 Page::Inputs => setup::inputs(self, ui),
+                Page::Sound => sound::page(self, ui),
                 Page::Outputs => setup::outputs(self, ui),
             }
         });

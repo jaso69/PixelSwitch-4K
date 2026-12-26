@@ -9,12 +9,14 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use eframe::egui::{self, ColorImage};
-use pixelswitch_proto::{Bus, Command, Device, Event, State};
+use pixelswitch_proto::{Bus, Command, Device, Event, SoundDevice, State};
 
 pub enum Net {
     State(Box<State>),
     Picture(ColorImage),
-    Devices(Vec<Device>),
+    /// Video, and sound in and out.
+    Devices(Vec<Device>, Vec<SoundDevice>, Vec<SoundDevice>),
+    Levels(Vec<[f32; 2]>, [f32; 2]),
     Error(String),
     Gone,
 }
@@ -62,13 +64,15 @@ fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, tx: &Sender<Net>, ctx:
     // The engine says something every second: silence is a cut cable.
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     write(&mut stream, &Command::View { bus: Some(Bus::Multiview) })?;
+    write(&mut stream, &Command::Meters { on: true })?;
     write(&mut stream, &Command::Scan)?;
     let reader = BufReader::new(stream.try_clone()?);
     *shared.lock().unwrap() = Some(stream);
     for line in reader.lines() {
         let msg = match serde_json::from_str(&line?)? {
             Event::State(s) => Net::State(s),
-            Event::Devices { devices } => Net::Devices(devices),
+            Event::Devices { devices, sound_inputs, sound_outputs } => Net::Devices(devices, sound_inputs, sound_outputs),
+            Event::Levels { channels, master } => Net::Levels(channels, master),
             Event::Error { message } => Net::Error(message),
             Event::Picture { jpeg, .. } => {
                 let data = base64::engine::general_purpose::STANDARD.decode(jpeg)?;
