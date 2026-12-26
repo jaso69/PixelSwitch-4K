@@ -50,7 +50,6 @@ fn shown(t: &Title) -> String {
 pub fn row(app: &mut App, ui: &mut Ui, s: &State) -> bool {
     let mut adjust = false;
     ui.horizontal(|ui| {
-        ui.add_sized([56.0, 32.0], egui::Label::new(RichText::new("Rótulo").strong().color(theme::MUTED)));
         let t = &s.titles;
         let which = &mut app.titles.which;
         *which = (*which).min(t.list.len().saturating_sub(1));

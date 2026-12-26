@@ -116,7 +116,6 @@ fn switches(app: &App, ui: &mut Ui, i: usize, p: &PipState, name: String, width:
 pub fn row(app: &App, ui: &mut Ui, s: &State) -> bool {
     let mut adjust = false;
     ui.horizontal(|ui| {
-        ui.add_sized([56.0, 32.0], egui::Label::new(RichText::new("PiP").strong().color(theme::MUTED)));
         let width = ((ui.available_width() - 2.0 * 90.0 - 100.0) / 2.0).clamp(80.0, 170.0);
         for (i, p) in s.pips.iter().enumerate() {
             switches(app, ui, i, p, format!("PiP {}: {}", i + 1, source_name(s, p.config.source)), width);

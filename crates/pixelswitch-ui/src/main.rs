@@ -72,6 +72,7 @@ pub struct App {
     pub asking_stop: bool,
     message: Option<(String, Instant)>,
     page: Page,
+    drawer: Drawer,
     /// The lever goes back and forth, as a real one: which end is the start now.
     lever_up: bool,
     /// Where the hand has it (None: not held).
@@ -161,6 +162,7 @@ fn main() -> anyhow::Result<()> {
                 asking_stop: false,
                 message: None,
                 page: Page::Mixer,
+                drawer: Drawer::Pip,
                 lever_up: false,
                 lever: None,
                 lever_done: false,
@@ -192,6 +194,55 @@ pub fn key(ui: &mut Ui, size: Vec2, top: &str, bottom: &str, lit: Option<Color32
         painter.text(rect.center() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, name, font, ink);
     }
     response
+}
+
+/// What is under the keys of the mixer's page.
+#[derive(Clone, Copy, PartialEq)]
+enum Drawer {
+    Pip,
+    Titles,
+    Scenes,
+    Aux,
+}
+
+impl Drawer {
+    fn name(self) -> &'static str {
+        match self {
+            Drawer::Pip => "PiP",
+            Drawer::Titles => "Rótulos y logo",
+            Drawer::Scenes => "Presets",
+            Drawer::Aux => "AUX",
+        }
+    }
+
+    /// Red: something of it is on air. Green: only in the preview.
+    fn light(self, s: &State) -> Option<Color32> {
+        let (air, ahead) = match self {
+            Drawer::Pip => (s.pips.iter().any(|p| p.on || p.level > 0.0), s.pips.iter().any(|p| p.preview)),
+            Drawer::Titles => (s.titles.air.is_some() || s.titles.level > 0.0 || s.logo.on || s.logo.level > 0.0, s.titles.preview.is_some() || s.logo.preview),
+            Drawer::Scenes | Drawer::Aux => (false, false),
+        };
+        if air { Some(theme::RED) } else { ahead.then_some(theme::GREEN) }
+    }
+}
+
+/// With a light, for what it has inside and cannot be seen.
+fn tab(ui: &mut Ui, name: &str, open: bool, light: Option<Color32>) -> Response {
+    let ink = if open { Color32::WHITE } else { theme::MUTED };
+    let text = ui.painter().layout_no_wrap(name.into(), FontId::proportional(15.0), ink);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(text.size().x + 48.0, 30.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    painter.rect(rect, 6.0, if open { theme::BLUE } else { theme::BG }, Stroke::new(1.0, if response.hovered() { theme::ACCENT } else { theme::LINE }), StrokeKind::Inside);
+    painter.galley(rect.center() - text.size() / 2.0, text, ink);
+    if let Some(color) = light {
+        let at = Pos2::new(rect.right() - 13.0, rect.center().y);
+        painter.circle(at, 5.0, color.gamma_multiply(1.3), Stroke::new(1.0, Color32::WHITE));
+    }
+    response.on_hover_text(match light {
+        Some(theme::RED) => "Hay algo en el aire",
+        Some(_) => "Hay algo en el previo",
+        None => name,
+    })
 }
 
 impl App {
@@ -252,7 +303,7 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("PiP y croma", Page::Pip), ("Rótulos", Page::Titles), ("Memorias", Page::Memories), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Mandos", Page::Surface), ("Grabar y emitir", Page::Take)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("PiP y croma", Page::Pip), ("Rótulos", Page::Titles), ("Presets", Page::Memories), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Mandos", Page::Surface), ("Grabar y emitir", Page::Take)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
@@ -372,7 +423,7 @@ impl App {
 
     fn mixer(&mut self, ui: &mut Ui) {
         let Some(s) = self.state.clone() else { return };
-        let keys = if s.memories.is_empty() { 288.0 } else { 328.0 };
+        let keys = 262.0;
         let room = ui.available_size();
         let aspect = s.format.width as f32 / s.format.height as f32;
         let height = (room.y - keys).max(150.0).min(room.x / aspect);
@@ -408,32 +459,63 @@ impl App {
                         }
                     });
                 }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add_sized([56.0, 32.0], egui::Label::new(RichText::new("AUX").strong().color(theme::MUTED)));
-                    for (i, now) in s.aux.iter().enumerate() {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(format!("AUX {}", i + 1)).small().color(theme::MUTED));
-                            if let Some(source) = setup::bus_combo(ui, ("aux", i), *now, &s, false) {
-                                self.send(Command::Aux { aux: i + 1, source });
-                            }
-                        });
-                    }
-                });
-                if pip::row(self, ui, &s) {
-                    self.page = Page::Pip;
-                }
-                if titles::row(self, ui, &s) {
-                    self.page = Page::Titles;
-                }
-                if !s.memories.is_empty() && memory::row(self, ui, &s) {
-                    self.page = Page::Memories;
-                }
+                self.drawers(ui, &s, (width + 8.0) * INPUTS as f32 - 8.0);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 self.tbar(ui, &s);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| self.transition(ui, &s));
             });
+        });
+    }
+
+    /// What is not used all the time, one thing at a time.
+    fn drawers(&mut self, ui: &mut Ui, s: &State, width: f32) {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            // In line with the keys.
+            ui.add_space(64.0);
+            for d in [Drawer::Pip, Drawer::Titles, Drawer::Scenes, Drawer::Aux] {
+                if tab(ui, d.name(), self.drawer == d, d.light(s)).clicked() {
+                    self.drawer = d;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(64.0);
+            egui::Frame::new().fill(theme::CARD).corner_radius(8).inner_margin(8).show(ui, |ui| {
+                ui.set_width(width - 16.0);
+                // The same with any of them, so that nothing moves.
+                ui.set_height(54.0);
+                ui.vertical(|ui| {
+                    if self.drawer != Drawer::Aux {
+                        ui.add_space(11.0);
+                    }
+                    // True: to the page where it is prepared.
+                    let (more, page) = match self.drawer {
+                        Drawer::Pip => (pip::row(self, ui, s), Page::Pip),
+                        Drawer::Titles => (titles::row(self, ui, s), Page::Titles),
+                        Drawer::Scenes => (memory::row(self, ui, s), Page::Memories),
+                        Drawer::Aux => return self.auxes(ui, s),
+                    };
+                    if more {
+                        self.page = page;
+                    }
+                });
+            });
+        });
+    }
+
+    fn auxes(&self, ui: &mut Ui, s: &State) {
+        ui.horizontal(|ui| {
+            for (i, now) in s.aux.iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(RichText::new(format!("AUX {}", i + 1)).small().color(theme::MUTED));
+                    if let Some(source) = setup::bus_combo(ui, ("aux", i), *now, s, false) {
+                        self.send(Command::Aux { aux: i + 1, source });
+                    }
+                });
+            }
         });
     }
 

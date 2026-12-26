@@ -96,7 +96,7 @@ impl Action {
             Action::TitlePrevious => "Rótulo anterior".into(),
             Action::TitleNext => "Rótulo siguiente".into(),
             Action::Logo => "Logotipo".into(),
-            Action::Scene(n) => format!("Escena {n}"),
+            Action::Scene(n) => format!("Preset {n}"),
             Action::Record => "Grabar (mantener 1 s)".into(),
             Action::Stream => "Emitir (mantener 1 s)".into(),
             Action::Gain(n) => format!("Volumen: {}", channel_name(n)),

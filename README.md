@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.10.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.10.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.10.1_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.10.1-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -46,16 +46,16 @@ En la misma página, «Quitar fondo» busca solo el color de la tela y lo quita;
 «Cuentagotas» se pulsa sobre él. Con «Completa», la persona queda sobre lo que haya en programa.
 Una tela lisa e iluminada por igual ahorra casi todos los ajustes.
 
-## Memorias
+## Presets
 
-En «Memorias» se guarda la mesa como está, con un nombre: entradas, sonido, PiP, rótulos, logotipo y lo
-que hay en programa. Después hay dos maneras de recuperarla:
+En «Presets» se guarda la mesa como está, con un nombre: entradas, sonido, PiP, rótulos, logotipo y lo
+que hay en programa. Después hay dos maneras de recuperarlo:
 
 - **Cargar todo:** deja la mesa como estaba, de golpe. Para preparar un acto.
 - **Solo escena:** cambia programa (con la transición que se guardó), PiP, logotipo y auxiliares, sin tocar entradas,
-  sonido ni rótulos. Para el directo; en «Mesa» hay un botón para cada una.
+  sonido ni rótulos. Para el directo; en «Mesa», la pestaña «Presets» tiene un botón para cada uno.
 
-Los monitores, el formato, los envíos por NDI, la grabación y la emisión son del sitio y no van en ellas.
+Los monitores, el formato, los envíos por NDI, la grabación y la emisión son del sitio y no van en ellos.
 De las imágenes y los vídeos se guarda dónde están, no una copia. Caben 50.
 
 ## Rótulos y logotipo
@@ -176,7 +176,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, red (RTSP, SRT…), NDI, color, barras y movimiento.
 - PGM/PVW, CUT, AUTO, palanca, fundido a negro, 5 transiciones, 4 auxiliares y multiview.
 - 2 PiP (una imagen dentro de otra) con recorte, borde, fundido y croma.
-- 50 memorias, enteras o solo la escena.
+- 50 presets, enteros o solo la escena.
 - Rótulos con nombre y cargo, y logotipo.
 - Sonido estéreo de 10 canales que sigue al vídeo, con faders, vúmetros y retardo.
 - Grabación en MP4 y emisión en directo por RTMP y SRT.

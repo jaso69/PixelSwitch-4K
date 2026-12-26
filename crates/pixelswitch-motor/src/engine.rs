@@ -860,12 +860,12 @@ impl Engine {
             Command::SaveMemory { memory, name } => {
                 let i = memory.map(|n| self.memory(n)).transpose()?;
                 if i.is_none() && self.show.memories.len() >= MEMORIES {
-                    return Err(format!("caben {MEMORIES} memorias como mucho"));
+                    return Err(format!("caben {MEMORIES} presets como mucho"));
                 }
                 let name = match (tidy(&name), i) {
                     (n, _) if !n.is_empty() => n,
                     (_, Some(i)) => self.show.memories[i].name.clone(),
-                    _ => format!("Memoria {}", self.show.memories.len() + 1),
+                    _ => format!("Preset {}", self.show.memories.len() + 1),
                 };
                 let new = Arc::new(Memory { name, inputs: self.show.inputs.clone(), audio: self.show.audio.clone(), mixer: self.show.mixer.kept() });
                 match i {
@@ -890,7 +890,7 @@ impl Engine {
                 let i = self.memory(memory)?;
                 let name = tidy(&name);
                 if name.is_empty() {
-                    return Err("la memoria necesita un nombre".into());
+                    return Err("el preset necesita un nombre".into());
                 }
                 Arc::make_mut(&mut self.show.memories[i]).name = name;
             }
@@ -1036,7 +1036,7 @@ impl Engine {
 
     /// Its place, from its number.
     fn memory(&self, n: usize) -> Result<usize, String> {
-        n.checked_sub(1).filter(|i| *i < self.show.memories.len()).ok_or_else(|| format!("no existe la memoria {n}"))
+        n.checked_sub(1).filter(|i| *i < self.show.memories.len()).ok_or_else(|| format!("no existe el preset {n}"))
     }
 
     fn set_input(&mut self, i: usize, new: InputConfig) {
