@@ -125,7 +125,12 @@ impl Engine {
         let mut format = self.show.format;
         loop {
             while let Ok(msg) = rx.try_recv() {
-                if matches!(msg, Msg::Quit) {
+                let quit = match &msg {
+                    Msg::Quit => true,
+                    Msg::Order(id, Command::Quit) => self.clients.get(id).is_some_and(|c| c.local),
+                    _ => false,
+                };
+                if quit {
                     if self.dirty.is_some() && let Err(e) = self.show.save(&self.path) {
                         error!("no se puede guardar: {e:#}");
                     }
@@ -479,6 +484,7 @@ impl Engine {
                     let _ = tx.send((id, found));
                 });
             }
+            Command::Quit => return Err("el motor solo se apaga desde su propio equipo".into()),
             Command::View { bus } => {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.view = bus;

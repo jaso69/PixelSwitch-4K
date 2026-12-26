@@ -1,6 +1,8 @@
-//! `pixelswitch`: the operator's interface. It keeps nothing of its own: it paints what the
+//! `pixelswitch`: the operator's interface, which starts the engine in a process of its
+//! own: if this one fails or is closed, the outputs go on. It keeps nothing of its own: it paints what the
 //! engine says, so there may be several at once.
 
+mod motor;
 mod net;
 mod setup;
 mod theme;
@@ -21,6 +23,10 @@ enum Page {
 pub struct App {
     link: Link,
     addr: String,
+    /// None: the mixer is another computer's.
+    motor: Option<motor::Motor>,
+    /// Asking what to do with the engine.
+    closing: bool,
     pub state: Option<State>,
     picture: Option<TextureHandle>,
     pub devices: Vec<Device>,
@@ -35,16 +41,33 @@ pub struct App {
     pub drafts: setup::Drafts,
 }
 
-fn main() -> eframe::Result {
-    let mut args = std::env::args().skip(1);
-    let addr = match args.next() {
-        None => format!("127.0.0.1:{PORT}"),
-        Some(a) if a.starts_with('-') => {
-            println!("Uso: pixelswitch [EQUIPO[:PUERTO]]   (por defecto, la mesa de este equipo)");
-            return Ok(());
-        }
-        Some(a) if a.contains(':') => a,
-        Some(a) => format!("{a}:{PORT}"),
+/// PixelSwitch 4K: mesa de mezclas de vídeo. Sin nada más, abre la interfaz y arranca el
+/// motor si no lo está ya.
+#[derive(clap::Parser)]
+#[command(name = "pixelswitch", version)]
+struct Cli {
+    /// Maneja la mesa de otro equipo (EQUIPO o EQUIPO:PUERTO), sin arrancar ninguna aquí
+    #[arg(long, value_name = "EQUIPO")]
+    conectar: Option<String>,
+    #[command(subcommand)]
+    only: Option<Only>,
+}
+
+#[derive(clap::Subcommand)]
+enum Only {
+    /// Solo el motor, sin interfaz: para equipos dedicados
+    Motor(pixelswitch_motor::Args),
+}
+
+fn main() -> anyhow::Result<()> {
+    let cli = <Cli as clap::Parser>::parse();
+    if let Some(Only::Motor(args)) = cli.only {
+        return pixelswitch_motor::run(args);
+    }
+    let (addr, motor) = match cli.conectar {
+        None => (format!("127.0.0.1:{PORT}"), Some(motor::Motor::start())),
+        Some(a) if a.contains(':') => (a, None),
+        Some(a) => (format!("{a}:{PORT}"), None),
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("PixelSwitch 4K").with_app_id("pixelswitch").with_inner_size([1280.0, 860.0]).with_min_inner_size([900.0, 600.0]),
@@ -58,6 +81,8 @@ fn main() -> eframe::Result {
             Ok(Box::new(App {
                 link: Link::start(addr.clone(), cc.egui_ctx.clone()),
                 addr,
+                motor,
+                closing: false,
                 state: None,
                 picture: None,
                 devices: Vec::new(),
@@ -70,6 +95,7 @@ fn main() -> eframe::Result {
             }))
         }),
     )
+    .map_err(|e| anyhow::anyhow!("no se puede abrir la ventana: {e}"))
 }
 
 /// A lit key, as on a mixer's panel.
@@ -141,6 +167,55 @@ impl App {
                 let slow = s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0;
                 ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost))
                     .on_hover_text(format!("{}\n{} ms por fotograma, {} el peor", s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
+            });
+        });
+    }
+
+    fn waiting(&self) -> String {
+        match &self.motor {
+            Some(m) => match m.trouble() {
+                Some(why) => format!("El motor no arranca:\n\n{why}\n\nRegistro: {}", motor::log_path().display()),
+                None => "Arrancando…".into(),
+            },
+            None => format!("Esperando a la mesa de {}…", self.addr),
+        }
+    }
+
+    /// Closing the window: with something on air, or an engine that was already there,
+    /// it is the operator who says whether it is turned off.
+    fn close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing
+            && let (Some(motor), Some(s)) = (&self.motor, &self.state)
+        {
+            if motor.ours() && !s.outputs.iter().any(|o| o.connected && o.bus.is_some()) {
+                self.send(Command::Quit);
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.closing = true;
+            }
+            return;
+        }
+        if !self.closing {
+            return;
+        }
+        egui::Modal::new(egui::Id::unique("cerrar")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading("¿Qué hago con la mesa?");
+            ui.label("Si la dejas en marcha, las salidas siguen en el aire y al abrir PixelSwitch 4K vuelves a manejarla.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let leave = ui.button("Dejarla en marcha").clicked();
+                let off = ui.add(egui::Button::new("Apagar todo").fill(theme::RED)).clicked();
+                if off {
+                    self.send(Command::Quit);
+                }
+                if leave || off {
+                    // `closing` stays: the close that comes now is not asked about.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui.button("Cancelar").clicked() {
+                    self.closing = false;
+                }
             });
         });
     }
@@ -293,12 +368,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
-        self.shortcuts(&ctx);
+        self.close(&ctx);
+        if !self.closing {
+            self.shortcuts(&ctx);
+        }
         ctx.request_repaint_after(Duration::from_millis(500));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(12.0)).show(ui, |ui| {
             self.header(ui);
             if self.state.is_none() {
-                ui.centered_and_justified(|ui| ui.label(RichText::new(format!("Esperando al motor en {}…\n\nSe arranca con «pixelswitchd»", self.addr)).size(20.0).color(theme::WARN)));
+                ui.centered_and_justified(|ui| ui.label(RichText::new(self.waiting()).size(20.0).color(theme::WARN)));
                 return;
             }
             match self.page {

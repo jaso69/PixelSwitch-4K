@@ -1,4 +1,4 @@
-//! `pixelswitchd`: the video mixer's engine. This thread owns the windows of the outputs; the
+//! The video mixer's engine (`pixelswitch motor`). This thread owns the windows of the outputs; the
 //! mix goes in its own (`engine.rs`).
 
 mod control;
@@ -17,12 +17,11 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use clap::Parser;
 use pixelswitch_proto::{Bus, OutputState, PORT};
 use tracing::{error, info, warn};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -34,9 +33,8 @@ use output::{Output, Stage};
 /// How often monitors plugged in or out are looked for.
 const LOOK: Duration = Duration::from_secs(1);
 
-#[derive(Parser)]
-#[command(name = "pixelswitchd", version, about = "Motor de PixelSwitch 4K")]
-struct Args {
+#[derive(clap::Args)]
+pub struct Args {
     /// Fichero de configuración (por defecto, ~/.config/pixelswitch/pixelswitch.json)
     #[arg(long)]
     config: Option<PathBuf>,
@@ -52,6 +50,13 @@ struct Args {
     /// Enseña además una señal en una ventana, para pruebas: program, multiview, aux1…
     #[arg(long)]
     ventana: Vec<Bus>,
+}
+
+/// For the thread of the windows.
+enum Wake {
+    Outputs(BTreeMap<String, Bus>),
+    /// The engine has ended.
+    Quit,
 }
 
 /// Name of the test windows among the outputs.
@@ -129,14 +134,19 @@ impl App {
     }
 }
 
-impl ApplicationHandler<BTreeMap<String, Bus>> for App {
+impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.arrange(event_loop);
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, wanted: BTreeMap<String, Bus>) {
-        self.wanted = wanted;
-        self.arrange(event_loop);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
+        match wake {
+            Wake::Outputs(wanted) => {
+                self.wanted = wanted;
+                self.arrange(event_loop);
+            }
+            Wake::Quit => event_loop.exit(),
+        }
     }
 
     fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -169,9 +179,8 @@ impl ApplicationHandler<BTreeMap<String, Bus>> for App {
     }
 }
 
-fn main() -> anyhow::Result<()> {
+pub fn run(args: Args) -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu_hal=error,wgpu_core=warn,naga=warn".into())).init();
-    let args = Args::parse();
     gstreamer::init()?;
     let path = args.config.map_or_else(show::default_path, Ok)?;
     let mut show = show::Show::load(&path)?;
@@ -184,7 +193,7 @@ fn main() -> anyhow::Result<()> {
     let event_loop = if args.sin_salidas {
         None
     } else {
-        EventLoop::<BTreeMap<String, Bus>>::with_user_event().build().inspect_err(|e| warn!("sin escritorio Wayland no hay salidas a monitores: {e}")).ok()
+        EventLoop::<Wake>::with_user_event().build().inspect_err(|e| warn!("sin escritorio Wayland no hay salidas a monitores: {e}")).ok()
     };
     let Some(event_loop) = event_loop else {
         Engine::new(gpu, stage, show, path, Box::new(|_| {})).run(&rx);
@@ -197,12 +206,21 @@ fn main() -> anyhow::Result<()> {
     let engine = {
         let (gpu, stage) = (gpu.clone(), stage.clone());
         std::thread::spawn(move || {
-            Engine::new(gpu, stage, show, path, Box::new(move |o| drop(proxy.send_event(o)))).run(&rx);
+            // However it ends, a crash included: windows without an engine are of no use.
+            struct End(EventLoopProxy<Wake>);
+            impl Drop for End {
+                fn drop(&mut self) {
+                    let _ = self.0.send_event(Wake::Quit);
+                }
+            }
+            let _end = End(proxy.clone());
+            Engine::new(gpu, stage, show, path, Box::new(move |o| drop(proxy.send_event(Wake::Outputs(o))))).run(&rx);
         })
     };
     let mut app = App { instance, gpu, stage, engine: tx.clone(), wanted: BTreeMap::new(), windows: HashMap::new(), monitors: Vec::new(), look: Instant::now(), test: args.ventana };
     event_loop.run_app(&mut app)?;
     let _ = tx.send(Msg::Quit);
-    let _ = engine.join();
-    Ok(())
+    // Its windows first: they draw with what is about to go.
+    app.windows.clear();
+    engine.join().map_err(|_| anyhow::anyhow!("el motor ha fallado"))
 }

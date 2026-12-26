@@ -3,22 +3,29 @@
 Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con Linux
 (Wayland), varias salidas HDMI/DisplayPort y capturadoras de cualquier marca.
 
-| Programa | Qué es |
-|---|---|
-| `pixelswitchd` | El motor: entradas, mezcla y salidas. Sigue en el aire aunque se cierre la interfaz. |
-| `pixelswitch` | La interfaz del operador, en el mismo equipo o en otro. Puede haber varias a la vez. |
-
 ## Compilar y arrancar
 
 ```sh
 pkexec "$PWD/scripts/instalar-dependencias.sh"   # solo en un equipo nuevo
 cargo build --release
-./target/release/pixelswitchd       # el motor
-./target/release/pixelswitch        # la interfaz
+./target/release/pixelswitch
 ```
 
-La primera vez no ocupa ningún monitor: se eligen en «Salidas y formato».
-Sin ocupar monitores se puede ver una señal en una ventana: `pixelswitchd --ventana program`.
+Un solo programa: abre la interfaz y arranca el motor. La primera vez no ocupa ningún
+monitor: se eligen en «Salidas y formato».
+
+El motor va en un proceso aparte, así que un fallo de la interfaz no corta las salidas, y si
+el que falla es el motor, se vuelve a arrancar solo mientras la interfaz esté abierta. Al
+cerrar la ventana con algo en el aire, pregunta si se deja en marcha o se apaga todo.
+
+| Orden | Para qué |
+|---|---|
+| `pixelswitch` | Lo normal: interfaz y motor. |
+| `pixelswitch --conectar EQUIPO` | Manejar la mesa de otro equipo. |
+| `pixelswitch motor` | Solo el motor, para equipos dedicados. `--help` enseña sus opciones. |
+| `pixelswitch motor --ventana program` | Además, una señal en una ventana, para pruebas. |
+
+El registro del motor queda en `~/.local/state/pixelswitch/motor.log`.
 
 **Teclas:** `1`–`8` previo, `Mayús`+`1`–`8` programa, `Espacio` CUT, `Intro` AUTO.
 Un clic en una entrada del multiview la pone en previo.
@@ -43,16 +50,17 @@ printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
 Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`,
-`set_input`, `set_output`, `set_format`, `scan`, `view`. Sus campos están en
+`set_input`, `set_output`, `set_format`, `scan`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
 
-Por defecto solo escucha en el propio equipo. `--escuchar 0.0.0.0:7410` lo abre a la red
+Por defecto solo escucha en el propio equipo. `pixelswitch motor --escuchar 0.0.0.0:7410` lo abre a la red
 **sin contraseña ni cifrado**, y el estado incluye las direcciones de las señales de red con
 sus contraseñas: solo en redes de confianza.
 
 ## Cómo está hecho
 
+- `pixelswitch-ui`: el programa: interfaz y arranque del motor (`motor.rs`).
 - `pixelswitch-motor/src/input.rs`: un hilo por entrada con su *pipeline* de GStreamer; deja el último fotograma.
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.

@@ -1,4 +1,4 @@
-//! What the engine (`pixelswitchd`) and whoever controls it say to each other: one JSON object
+//! What the engine (`pixelswitch motor`) and whoever controls it say to each other: one JSON object
 //! per line over TCP, both ways. Inputs and auxiliaries are numbered from 1, as on the
 //! buttons, so that a room controller can be programmed by reading the panel.
 
@@ -246,6 +246,8 @@ pub enum Command {
     Scan,
     /// Live picture of a bus for this connection (None: no more).
     View { bus: Option<Bus> },
+    /// Turns the engine off. Only from its own computer.
+    Quit,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -30,6 +30,8 @@ pub struct Client {
     /// Lines waiting to be written.
     waiting: Arc<AtomicUsize>,
     pub view: Option<Bus>,
+    /// It is on this computer.
+    pub local: bool,
 }
 
 impl Client {
@@ -84,9 +86,10 @@ fn welcome(stream: TcpStream, id: u64, tx: &Sender<Msg>) -> anyhow::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let (reader, writer) = (stream.try_clone()?, stream.try_clone()?);
+    let local = stream.peer_addr()?.ip().to_canonical().is_loopback();
     let (out, lines) = sync_channel(64);
     let waiting = Arc::new(AtomicUsize::new(0));
-    tx.send(Msg::Join(id, Client { out, stream, waiting: waiting.clone(), view: None }))?;
+    tx.send(Msg::Join(id, Client { out, stream, waiting: waiting.clone(), view: None, local }))?;
     std::thread::spawn(move || write(writer, &lines, &waiting));
     let tx = tx.clone();
     std::thread::spawn(move || {

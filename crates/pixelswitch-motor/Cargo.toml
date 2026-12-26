@@ -5,10 +5,6 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "pixelswitchd"
-path = "src/main.rs"
-
 [dependencies]
 ab_glyph = "0.2"
 anyhow = "1"

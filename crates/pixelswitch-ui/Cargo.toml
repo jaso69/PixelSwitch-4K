@@ -1,6 +1,6 @@
 [package]
 name = "pixelswitch-ui"
-description = "La interfaz del operador de PixelSwitch 4K"
+description = "PixelSwitch 4K: la interfaz del operador, que arranca el motor"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -10,8 +10,12 @@ name = "pixelswitch"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1"
 base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.38.0", default-features = false, features = ["wayland", "glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+pixelswitch-motor = { path = "../pixelswitch-motor" }
 pixelswitch-proto = { path = "../pixelswitch-proto" }
+rustix = { version = "1", features = ["process"] }
 serde_json = "1"
