@@ -7,11 +7,23 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, ComboBox, Response, RichText, TextEdit, Ui, ViewportCommand};
 use pixelswitch_proto::{AUXES, Bus, Command, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
 
+use crate::files::{self, Purpose};
 use crate::{App, theme};
 
 /// Inputs being changed, until «Aplicar»: a half-written address is not to be opened.
 #[derive(Default)]
 pub struct Drafts(HashMap<usize, InputConfig>);
+
+impl Drafts {
+    /// The name being given to an input.
+    pub fn name(&self, i: usize) -> Option<&String> {
+        self.0.get(&i).map(|d| &d.name)
+    }
+
+    pub fn forget(&mut self, i: usize) {
+        self.0.remove(&i);
+    }
+}
 
 pub fn bus_name(bus: Bus, s: &State) -> String {
     match bus {
@@ -83,7 +95,11 @@ fn tidy(mut k: Kind) -> Kind {
     if let Kind::Video { path: text } | Kind::Image { path: text } | Kind::Stream { uri: text } = &mut k {
         *text = text.trim().into();
     }
-    k
+    // An image opened as a video, or the other way round, only gives an error.
+    match &k {
+        Kind::Video { path } | Kind::Image { path } => files::source(path).unwrap_or(k),
+        _ => k,
+    }
 }
 
 fn copy_item(ui: &mut Ui, text: &str) {
@@ -152,7 +168,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
             n => format!("{n} encontradas"),
         });
     });
-    ui.label(RichText::new("Los ficheros son del equipo donde corre el motor, con la ruta completa.").small().color(theme::MUTED));
+    let mut browse = None;
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for (i, state) in s.inputs.iter().enumerate() {
             let mut draft = app.drafts.0.get(&i).cloned().unwrap_or_else(|| state.config.clone());
@@ -168,6 +184,9 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                     });
                     if kind != index(&draft.source) {
                         draft.source = blank(kind, app);
+                        if matches!(draft.source, Kind::Video { .. } | Kind::Image { .. }) {
+                            browse = Some(i);
+                        }
                     }
                     match &mut draft.source {
                         Kind::Capture { device } => {
@@ -179,7 +198,10 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                             });
                         }
                         Kind::Video { path } | Kind::Image { path } => {
-                            field(ui, path, "/ruta/completa/fichero", 300.0, 4096);
+                            if ui.add(egui::Button::new("Elegir…").fill(theme::BLUE)).clicked() {
+                                browse = Some(i);
+                            }
+                            field(ui, path, "o pega aquí la ruta", 220.0, 4096).on_hover_text(if path.is_empty() { "Ruta completa del fichero" } else { path.as_str() });
                         }
                         Kind::Stream { uri } => {
                             field(ui, uri, "rtsp://equipo/canal", 300.0, 4096);
@@ -204,7 +226,13 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                         Kind::Color { rgb } => {
                             ui.color_edit_button_srgb(rgb);
                         }
-                        Kind::None | Kind::Pattern { .. } => {}
+                        // Without having to say first which of the two.
+                        Kind::None => {
+                            if ui.button("Imagen o vídeo…").clicked() {
+                                browse = Some(i);
+                            }
+                        }
+                        Kind::Pattern { .. } => {}
                     }
                     if draft != state.config {
                         if ui.add_enabled(complete(&draft.source), egui::Button::new("Aplicar").fill(theme::BLUE)).clicked() {
@@ -231,6 +259,9 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+    if let Some(i) = browse {
+        files::open(app, Purpose::Input(i));
+    }
 }
 
 const SIZES: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (3840, 2160)];

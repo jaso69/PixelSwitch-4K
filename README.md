@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.5.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.5.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.6.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.6.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -39,6 +39,20 @@ tamaño, recorte, borde y fundido. «Previo» los enseña solo ahí, para prepar
 botón entran en el aire y se quedan aunque cambie el programa.
 
 El sonido de esa entrada, si sigue al vídeo, entra con ella.
+
+## Rótulos y logotipo
+
+En «Rótulos» se prepara la lista de nombres y cargos, a mano o pegándola de golpe (una hoja de
+cálculo, un correo, el programa del acto: uno por línea). Después, un clic para cada uno, ahí o en «Mesa».
+Si ya hay otro en el aire, uno se va y entra el siguiente. Lo que está en el aire no cambia al tocar la lista.
+
+El logotipo es una imagen, mejor un PNG sin fondo, en la esquina que se elija.
+
+## Imágenes y vídeos
+
+En «Entradas», «Imagen o vídeo…» enseña los ficheros con su miniatura, los más recientes primero, y las
+memorias USB arriba del todo. Un clic lo pone en la entrada. Son los ficheros del equipo donde corre el
+motor, también cuando se maneja desde otro.
 
 ## Grabar y emitir
 
@@ -109,6 +123,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, red (RTSP, SRT…), NDI, color, barras y movimiento.
 - PGM/PVW, CUT, AUTO, palanca, fundido a negro, 5 transiciones, 4 auxiliares y multiview.
 - 2 PiP (una imagen dentro de otra) con recorte, borde y fundido.
+- Rótulos con nombre y cargo, y logotipo.
 - Sonido estéreo de 10 canales que sigue al vídeo, con faders, vúmetros y retardo.
 - Grabación en MP4 y emisión en directo por RTMP y SRT.
 - Programa, previo, multiview y auxiliares se pueden enviar por NDI.
@@ -116,7 +131,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
-Pendiente: DeckLink; chroma, rótulos y memorias;
+Pendiente: DeckLink; chroma y memorias;
 MIDI/Stream Deck, contraseña para el control por red.
 
 ## Control desde otros sistemas
@@ -127,13 +142,13 @@ TCP, puerto 7410, una orden JSON por línea; el motor contesta con su estado (`"
 printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
-Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `pip`, `pip_preview`, `set_pip`,
-`set_input`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
+Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `pip`, `pip_preview`, `set_pip`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
+`set_input`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
 
 Por defecto solo escucha en el propio equipo. `pixelswitch motor --escuchar 0.0.0.0:7410` lo abre a la red
-**sin contraseña ni cifrado**, y el estado incluye las direcciones de las señales de red con
+**sin contraseña ni cifrado**: quien entre ve los nombres de carpetas, imágenes y vídeos de este equipo, y sus miniaturas; y el estado incluye las direcciones de las señales de red con
 sus contraseñas: solo en redes de confianza.
 
 ## Cómo está hecho

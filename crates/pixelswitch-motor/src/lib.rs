@@ -1,9 +1,11 @@
 //! The video mixer's engine (`pixelswitch motor`). This thread owns the windows of the outputs; the
 //! mix goes in its own (`engine.rs`).
 
+mod caption;
 mod control;
 mod engine;
 mod feed;
+mod files;
 mod film;
 mod gpu;
 mod input;

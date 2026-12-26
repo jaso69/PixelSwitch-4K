@@ -10,10 +10,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, RecordConfig, Signal, State, Stats, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, RecordConfig, Signal, State, Stats, Title, multiview};
 use tracing::{error, warn};
 
+use crate::caption::{self, Drawer, Want};
 use crate::control::{Client, Msg, line};
+use crate::files::{self, Thumbs};
 use crate::film::Film;
 use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target, WHOLE};
 use crate::input::{Input, lock};
@@ -53,6 +55,20 @@ struct Shot {
     busy: bool,
 }
 
+/// A name or the logo, as last asked for and as last drawn.
+#[derive(Default)]
+struct Art {
+    asked: Option<Want>,
+    drawn: Option<(Want, wgpu::BindGroup, u32, u32)>,
+    trouble: Option<String>,
+}
+
+impl Art {
+    fn ready(&self) -> bool {
+        self.asked.is_some() && self.drawn.as_ref().map(|d| &d.0) == self.asked.as_ref()
+    }
+}
+
 /// What each part of a frame has taken.
 struct Laps(Instant, Vec<(&'static str, Duration)>);
 
@@ -87,6 +103,9 @@ pub struct Engine {
     black: Target,
     mix: Mix,
     labels: HashMap<String, Label>,
+    drawer: Drawer,
+    art: HashMap<caption::Slot, Art>,
+    thumbs: Thumbs,
     monitors: Vec<OutputState>,
     clients: BTreeMap<u64, Client>,
     /// To the thread that owns the windows.
@@ -149,7 +168,11 @@ impl Engine {
         let sound = Sound::start(&show.audio);
         let slots = show.inputs.iter().enumerate().map(|(n, i)| Slot { input: Input::start(i.source.clone(), show.format, sound.feed(n), None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
         let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
+        let devices = channel();
         let mut engine = Engine {
+            drawer: Drawer::start(),
+            art: HashMap::new(),
+            thumbs: Thumbs::start(devices.0.clone()),
             program: gpu.target(width, height),
             ahead: gpu.target(width, height),
             multiview: gpu.target(width, height),
@@ -177,7 +200,7 @@ impl Engine {
             room: 0,
             pictures,
             packer,
-            devices: channel(),
+            devices,
             pending: Arc::default(),
             stats,
             times: Vec::new(),
@@ -239,6 +262,7 @@ impl Engine {
             self.laps = Laps::start();
             let _ = self.gpu.device.poll(wgpu::PollType::Poll);
             self.laps.lap("gpu");
+            self.write();
             self.show.mixer.step((format.fps.1 as f64 / format.fps.0 as f64) as f32);
             if self.pending.load(Ordering::Acquire) >= PENDING {
                 self.stats.lost += 1;
@@ -271,7 +295,7 @@ impl Engine {
         match self.show.mixer.resolve(bus) {
             Bus::Program => &self.program,
             Bus::Multiview => &self.multiview,
-            Bus::Preview if self.show.mixer.pips.iter().any(|p| p.seen(true) > 0.0) => &self.ahead,
+            Bus::Preview if self.dressed() => &self.ahead,
             Bus::Preview => &self.slots[self.show.mixer.preview - 1].picture.target,
             Bus::Input(n) => self.slots.get(n.wrapping_sub(1)).map_or(&self.black, |s| &s.picture.target),
             Bus::Black | Bus::Aux(_) => &self.black,
@@ -301,14 +325,15 @@ impl Engine {
         self.sound.air(on_air(m.program, m.preview, m.position, &pips, m.ftb_level));
         let (from, to) = (m.program - 1, m.preview - 1);
         self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
-        let over = self.pips(false);
+        let mut over = self.pips(false);
+        over.extend(self.captions(false));
         if !over.is_empty() {
             gpu.paint_over(&mut enc, &self.program, &over);
         }
         // The largest pictures to draw, and often nobody is looking.
         let multiview = self.wanted(Bus::Multiview, frame);
-        let over = if multiview || self.wanted(Bus::Preview, frame) { self.pips(true) } else { Vec::new() };
-        if !over.is_empty() {
+        if self.dressed() && (multiview || self.wanted(Bus::Preview, frame)) {
+            let over = self.pips(true).into_iter().chain(self.captions(true));
             let mut quads = vec![Quad { rect: WHOLE, color: [1.0; 4], picture: Some(&self.slots[to].picture.target.bind), part: WHOLE }];
             quads.extend(over);
             gpu.paint(&mut enc, &self.ahead.view, FORMAT, None, &quads);
@@ -343,6 +368,84 @@ impl Engine {
         let shown = self.show.outputs.iter().map(|(monitor, bus)| (monitor.clone(), self.target(*bus).bind.clone())).collect();
         self.stage.show(self.show.format.width as f64 / self.show.format.height as f64, shown);
         self.made += 1;
+    }
+
+    /// Asks for the names and the logo as they have to be, and takes the ones already drawn.
+    fn write(&mut self) {
+        let size @ (_, height) = (self.show.format.width, self.show.format.height);
+        let m = &mut self.show.mixer;
+        let t = &m.titles;
+        let title = |title: &Title| Want::Title(title.clone(), t.style.clone(), size);
+        let logo = m.logo.config.path.as_ref().filter(|_| m.logo.on || m.logo.preview || m.logo.level > 0.0);
+        let wants = [
+            (caption::Slot::Air, t.shown.as_ref().map(title)),
+            (caption::Slot::Ahead, t.ahead().filter(|a| Some(*a) != t.shown.as_ref()).map(title)),
+            (caption::Slot::Logo, logo.map(|p| Want::Logo(p.clone(), ((height as f32 * m.logo.config.size).round() as u32).max(1)))),
+        ];
+        for (slot, want) in wants {
+            let art = self.art.entry(slot).or_default();
+            if art.asked != want {
+                if let Some(w) = &want {
+                    self.drawer.ask(slot, w.clone());
+                } else {
+                    *art = Art::default();
+                }
+                art.asked = want;
+            }
+        }
+        while let Ok((slot, want, drawn)) = self.drawer.done.try_recv() {
+            let art = self.art.entry(slot).or_default();
+            // By now something else may have been asked for.
+            if art.asked.as_ref() != Some(&want) {
+                continue;
+            }
+            (art.drawn, art.trouble) = match drawn {
+                Ok(d) => (Some((want, self.gpu.still(d.width, d.height, &d.data), d.width, d.height)), None),
+                Err(e) => (None, Some(e)),
+            };
+        }
+        let ready = |slot| self.art.get(&slot).is_some_and(Art::ready);
+        (m.titles.ready, m.logo.ready) = (ready(caption::Slot::Air), ready(caption::Slot::Logo));
+    }
+
+    /// Whether the preview has something over its input.
+    fn dressed(&self) -> bool {
+        let m = &self.show.mixer;
+        m.pips.iter().any(|p| p.seen(true) > 0.0) || m.titles.ahead().is_some() || m.logo.seen(true) > 0.0
+    }
+
+    /// The logo, and the name over everything.
+    fn captions(&self, ahead: bool) -> Vec<Quad<'_>> {
+        let (w, h) = (self.show.format.width as f32, self.show.format.height as f32);
+        let m = &self.show.mixer;
+        let light = if ahead { 1.0 } else { 1.0 - m.ftb_level };
+        // Whole pixels, one for one with how it was drawn.
+        let place = |(pw, ph): (f32, f32), across: f32, down: f32, (mx, my): (f32, f32)| {
+            let to = |all: f32, length: f32, margin: f32, at: f32| (margin * all + at * (all - 2.0 * margin * all - length)).round() / all;
+            [to(w, pw, mx, across), to(h, ph, my, down), pw / w, ph / h]
+        };
+        let mut quads = Vec::new();
+        let drawn = |slot| self.art.get(&slot).and_then(|a| a.drawn.as_ref());
+        let seen = m.logo.seen(ahead) * m.logo.config.opacity;
+        if seen > 0.0 && let Some((_, picture, pw, ph)) = drawn(caption::Slot::Logo) {
+            // While a new size is drawn, the one there was is stretched.
+            let c = &m.logo.config;
+            let tall = (h * c.size).round().max(1.0);
+            let wide = (*pw as f32 * tall / *ph as f32).round();
+            quads.push(Quad { rect: place((wide, tall), c.across, c.down, (0.03, 0.053)), color: [light, light, light, seen], picture: Some(picture), part: WHOLE });
+        }
+        let t = &m.titles;
+        let (slot, seen) = match ahead {
+            false => (caption::Slot::Air, if t.shown.is_some() { t.level } else { 0.0 }),
+            true if t.ahead().is_none() => (caption::Slot::Air, 0.0),
+            true if t.ahead() == t.shown.as_ref() => (caption::Slot::Air, 1.0),
+            true => (caption::Slot::Ahead, 1.0),
+        };
+        if seen > 0.0 && let Some((_, picture, pw, ph)) = drawn(slot) {
+            let down = if t.style.top { 0.0 } else { 1.0 };
+            quads.push(Quad { rect: place((*pw as f32, *ph as f32), t.style.across, down, (0.05, 0.08)), color: [light, light, light, seen], picture: Some(picture), part: WHOLE });
+        }
+        quads
     }
 
     /// Whether this frame of the interface's live pictures is one of those sent.
@@ -585,6 +688,8 @@ impl Engine {
             ftb_level: m.ftb_level,
             aux: m.aux.clone(),
             pips: m.pips.iter().map(Layer::state).collect(),
+            titles: m.titles.state(),
+            logo: m.logo.state(self.art.get(&caption::Slot::Logo).and_then(|a| a.trouble.clone())),
             outputs,
             ndi: self.finder.is_some().then(|| self.sources.clone()),
             ndi_outputs: self.show.ndi.clone(),
@@ -667,6 +772,24 @@ impl Engine {
             Command::SetPip { pip, mut config } => {
                 config.repair();
                 m.pip(pip)?.config = config;
+            }
+            Command::Title { title } => m.titles.put(title)?,
+            Command::TitlePreview { title } => m.titles.look(title)?,
+            Command::SetTitles { list } => m.titles.set(list)?,
+            Command::SetTitleStyle { mut style } => {
+                style.repair();
+                m.titles.style = style;
+            }
+            Command::Logo { on } => {
+                if on && m.logo.config.path.is_none() {
+                    return Err("falta elegir la imagen del logotipo".into());
+                }
+                (m.logo.on, m.logo.preview) = (on, false);
+            }
+            Command::LogoPreview { on } => m.logo.preview = on,
+            Command::SetLogo { mut config } => {
+                config.repair();
+                m.logo.config = config;
             }
             Command::SetInput { input, name, source } => {
                 if !(1..=INPUTS).contains(&input) {
@@ -772,6 +895,14 @@ impl Engine {
                     let _ = tx.send((id, Event::Devices { devices: found, sound_inputs, sound_outputs }));
                 });
             }
+            Command::Browse { dir } => {
+                self.thumbs.forget();
+                let tx = self.devices.0.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send((id, files::browse(dir)));
+                });
+            }
+            Command::Thumb { path } => self.thumbs.ask(id, path),
             Command::Quit => return Err("el motor solo se apaga desde su propio equipo".into()),
             Command::View { bus } => {
                 if let Some(c) = self.clients.get_mut(&id) {

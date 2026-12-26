@@ -2,6 +2,7 @@
 //! own: if this one fails or is closed, the outputs go on. It keeps nothing of its own: it paints what the
 //! engine says, so there may be several at once.
 
+mod files;
 mod motor;
 mod net;
 mod pip;
@@ -9,6 +10,7 @@ mod setup;
 mod sound;
 mod take;
 mod theme;
+mod titles;
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +22,7 @@ use net::{Link, Net};
 enum Page {
     Mixer,
     Pip,
+    Titles,
     Inputs,
     Sound,
     Outputs,
@@ -38,6 +41,11 @@ pub struct App {
     pub picture: Option<TextureHandle>,
     viewing: Bus,
     pub pip: pip::Editor,
+    pub titles: titles::Editor,
+    /// Choosing a file.
+    pub browser: Option<files::Browser>,
+    /// The folder of the last one chosen.
+    pub last_dir: Option<String>,
     pub devices: Vec<Device>,
     pub sound_inputs: Vec<SoundDevice>,
     pub sound_outputs: Vec<SoundDevice>,
@@ -106,6 +114,9 @@ fn main() -> anyhow::Result<()> {
                 picture: None,
                 viewing: Bus::Multiview,
                 pip: Default::default(),
+                titles: Default::default(),
+                browser: None,
+                last_dir: None,
                 devices: Vec::new(),
                 sound_inputs: Vec::new(),
                 sound_outputs: Vec::new(),
@@ -158,11 +169,22 @@ impl App {
                 Net::State(s) => self.state = Some(*s),
                 Net::Devices(video, into, out) => (self.devices, self.sound_inputs, self.sound_outputs) = (video, into, out),
                 Net::Levels(channels, master) => self.meters.take(channels, master),
+                Net::Files(l) => {
+                    if let Some(b) = &mut self.browser {
+                        b.take(l);
+                    }
+                }
+                Net::Thumb(path, p) => {
+                    if let Some(b) = &mut self.browser {
+                        b.thumb(ctx, path, p);
+                    }
+                }
                 Net::Error(e) => self.message = Some((e, Instant::now())),
                 Net::Gone => {
                     self.state = None;
                     // What a new connection asks for.
                     self.viewing = Bus::Multiview;
+                    self.browser = None;
                     self.lever = None;
                 }
                 Net::Picture(bus, _) if bus != self.viewing => {}
@@ -179,7 +201,7 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("PiP", Page::Pip), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("PiP", Page::Pip), ("Rótulos", Page::Titles), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
@@ -290,7 +312,7 @@ impl App {
 
     fn mixer(&mut self, ui: &mut Ui) {
         let Some(s) = self.state.clone() else { return };
-        const KEYS: f32 = 262.0;
+        const KEYS: f32 = 288.0;
         let room = ui.available_size();
         let aspect = s.format.width as f32 / s.format.height as f32;
         let height = (room.y - KEYS).max(150.0).min(room.x / aspect);
@@ -340,6 +362,9 @@ impl App {
                 });
                 if pip::row(self, ui, &s) {
                     self.page = Page::Pip;
+                }
+                if titles::row(self, ui, &s) {
+                    self.page = Page::Titles;
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -416,6 +441,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
         self.close(&ctx);
+        files::window(self, &ctx);
         if !self.closing {
             self.shortcuts(&ctx);
         }
@@ -436,7 +462,7 @@ impl eframe::App for App {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(self.waiting()).size(20.0).color(theme::WARN)));
                 return;
             }
-            let view = if self.page == Page::Pip { Bus::Preview } else { Bus::Multiview };
+            let view = if matches!(self.page, Page::Pip | Page::Titles) { Bus::Preview } else { Bus::Multiview };
             if view != self.viewing {
                 (self.viewing, self.picture) = (view, None);
                 self.send(Command::View { bus: Some(view) });
@@ -444,6 +470,7 @@ impl eframe::App for App {
             match self.page {
                 Page::Mixer => self.mixer(ui),
                 Page::Pip => pip::page(self, ui),
+                Page::Titles => titles::page(self, ui),
                 Page::Inputs => setup::inputs(self, ui),
                 Page::Sound => sound::page(self, ui),
                 Page::Outputs => setup::outputs(self, ui),

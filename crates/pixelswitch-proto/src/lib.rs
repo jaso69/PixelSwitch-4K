@@ -20,6 +20,9 @@ pub const PORT: u16 = 7410;
 pub const MAX_MS: u32 = 10_000;
 /// Pictures in picture.
 pub const PIPS: usize = 2;
+/// Names ready to be shown, and how long they may be.
+pub const TITLES: usize = 200;
+pub const TITLE_CHARS: usize = 90;
 /// Widest border, as a fraction of the height.
 pub const PIP_BORDER_MAX: f32 = 0.05;
 
@@ -289,6 +292,139 @@ pub struct RecordConfig {
     pub mbps: u32,
 }
 
+/// Who is speaking. Without a role, only one line.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Title {
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TitleStyle {
+    /// 0: at the left; 0.5: centred; 1: at the right.
+    pub across: f32,
+    pub top: bool,
+    /// 1: the usual one.
+    pub size: f32,
+    pub bar: [u8; 3],
+    pub opacity: f32,
+    pub ink: [u8; 3],
+    /// The strip at the left.
+    pub accent: [u8; 3],
+    pub ms: u32,
+}
+
+impl Default for TitleStyle {
+    fn default() -> TitleStyle {
+        TitleStyle { across: 0.0, top: false, size: 1.0, bar: [14, 22, 36], opacity: 0.85, ink: [255; 3], accent: [76, 171, 223], ms: 400 }
+    }
+}
+
+impl TitleStyle {
+    pub fn repair(&mut self) {
+        self.across = within(self.across, 0.0, 1.0);
+        self.size = within(self.size, 0.4, 3.0);
+        self.opacity = within(self.opacity, 0.0, 1.0);
+        self.ms = self.ms.min(MAX_MS);
+    }
+}
+
+/// An image always in the same place, with its transparency.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Logo {
+    pub path: Option<String>,
+    /// 0, 0: in the left top corner; 1, 1: in the right bottom one.
+    pub across: f32,
+    pub down: f32,
+    /// Its height, as a fraction of the whole.
+    pub size: f32,
+    pub opacity: f32,
+    pub ms: u32,
+}
+
+impl Default for Logo {
+    fn default() -> Logo {
+        Logo { path: None, across: 1.0, down: 0.0, size: 0.12, opacity: 1.0, ms: 500 }
+    }
+}
+
+impl Logo {
+    pub fn repair(&mut self) {
+        self.path = self.path.take().filter(|p| !p.is_empty());
+        (self.across, self.down) = (within(self.across, 0.0, 1.0), within(self.down, 0.0, 1.0));
+        self.size = within(self.size, 0.02, 1.0);
+        self.opacity = within(self.opacity, 0.0, 1.0);
+        self.ms = self.ms.min(MAX_MS);
+    }
+}
+
+fn within(v: f32, low: f32, high: f32) -> f32 {
+    if v.is_finite() { v.clamp(low, high) } else { low }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TitlesState {
+    pub list: Vec<Title>,
+    pub style: TitleStyle,
+    /// What was put on air, as it was then: changing the list does not touch it.
+    pub air: Option<Title>,
+    /// How much is seen of it.
+    pub level: f32,
+    pub preview: Option<Title>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogoState {
+    #[serde(flatten)]
+    pub config: Logo,
+    pub on: bool,
+    pub level: f32,
+    pub preview: bool,
+    /// Why it cannot be seen.
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    Folder,
+    Image,
+    Video,
+}
+
+impl FileKind {
+    /// By how its name ends; None: neither a picture nor a video.
+    pub fn of(name: &str) -> Option<FileKind> {
+        let end = name.rsplit_once('.')?.1.to_lowercase();
+        match end.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" => Some(FileKind::Image),
+            "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "wmv" | "flv" | "mxf" | "ogv" | "3gp" => Some(FileKind::Video),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FileKind,
+    pub size: u64,
+    /// Seconds since 1970.
+    pub modified: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub name: String,
+    pub path: String,
+}
+
 /// An input in a box over the program. Everything in fractions of the whole picture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -348,7 +484,6 @@ impl Pip {
         if !(1..=INPUTS).contains(&self.source) {
             self.source = 1;
         }
-        let within = |v: f32, low: f32, high: f32| if v.is_finite() { v.clamp(low, high) } else { low };
         self.size = within(self.size, 0.05, 1.0);
         self.crop = self.crop.map(|c| within(c, 0.0, 0.9));
         // Something has to be left.
@@ -393,6 +528,10 @@ pub struct State {
     pub aux: Vec<Bus>,
     #[serde(default)]
     pub pips: Vec<PipState>,
+    #[serde(default)]
+    pub titles: TitlesState,
+    #[serde(default)]
+    pub logo: LogoState,
     pub outputs: Vec<OutputState>,
     /// The NDI sources on the network; None: the engine's computer has no NDI.
     #[serde(default)]
@@ -445,6 +584,15 @@ pub enum Command {
     PipPreview { pip: usize, on: bool },
     /// Everything about it: what is not said goes back to what it was at first.
     SetPip { pip: usize, #[serde(flatten)] config: Pip },
+    /// Shows that name of the list, or none.
+    Title { #[serde(default)] title: Option<usize> },
+    TitlePreview { #[serde(default)] title: Option<usize> },
+    /// The whole list.
+    SetTitles { list: Vec<Title> },
+    SetTitleStyle { #[serde(flatten)] style: TitleStyle },
+    Logo { on: bool },
+    LogoPreview { on: bool },
+    SetLogo { #[serde(flatten)] config: Logo },
     SetInput { input: usize, name: String, source: Kind },
     SetOutput { monitor: String, bus: Option<Bus> },
     /// Sends a bus by NDI, or stops sending it.
@@ -466,6 +614,10 @@ pub enum Command {
     SetFormat { format: Format },
     /// Looks for capture cards and sound devices; answered with `devices`.
     Scan,
+    /// Pictures and videos of a folder of the engine's computer; answered with `files`.
+    Browse { #[serde(default)] dir: Option<String> },
+    /// A small picture of one of them; answered with `thumb`.
+    Thumb { path: String },
     /// Live picture of a bus for this connection (None: no more).
     View { bus: Option<Bus> },
     /// Turns the engine off. Only from its own computer.
@@ -490,6 +642,9 @@ pub enum Event {
         #[serde(default)]
         sound_outputs: Vec<SoundDevice>,
     },
+    Files { dir: String, up: Option<String>, places: Vec<Folder>, entries: Vec<FileEntry>, trouble: Option<String> },
+    /// JPEG in base64; None: it cannot be made.
+    Thumb { path: String, jpeg: Option<String> },
     /// Highest since the last ones, in dB, left and right: the channels, and the mix.
     Levels { channels: Vec<[f32; 2]>, master: [f32; 2] },
     /// JPEG in base64.
@@ -554,6 +709,9 @@ mod tests {
         );
         assert_eq!(parse(r#"{"cmd":"pip","pip":1,"on":true}"#), Command::Pip { pip: 1, on: true });
         assert_eq!(parse(r#"{"cmd":"set_pip","pip":2,"source":3,"size":0.5}"#), Command::SetPip { pip: 2, config: Pip { source: 3, size: 0.5, ..Default::default() } });
+        assert_eq!(parse(r#"{"cmd":"title","title":3}"#), Command::Title { title: Some(3) });
+        assert_eq!(parse(r#"{"cmd":"title"}"#), Command::Title { title: None });
+        assert_eq!((FileKind::of("a.b.JPG"), FileKind::of("x.MOV"), FileKind::of("mp4")), (Some(FileKind::Image), Some(FileKind::Video), None));
         assert_eq!(parse(r#"{"cmd":"set_ndi","bus":"program","on":true}"#), Command::SetNdi { bus: Bus::Program, on: true });
         assert_eq!(parse(r#"{"cmd":"set_input","input":1,"name":"A","source":{"type":"capture","device":"/dev/video0"}}"#), Command::SetInput { input: 1, name: "A".into(), source: Kind::Capture { device: "/dev/video0".into() } });
     }

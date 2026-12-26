@@ -1,6 +1,6 @@
 //! What is on air and what comes next: only the logic, without pictures.
 
-use pixelswitch_proto::{AUXES, Bus, Effect, INPUTS, MAX_MS, PIPS, Pip, PipState};
+use pixelswitch_proto::{AUXES, Bus, Effect, INPUTS, Logo, LogoState, MAX_MS, PIPS, Pip, PipState, TITLES, TITLE_CHARS, Title, TitleStyle, TitlesState};
 use serde::{Deserialize, Serialize};
 
 /// How long the fade to black takes.
@@ -31,6 +31,109 @@ impl Layer {
     }
 }
 
+/// The names: one at a time, and always the last thing on top.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Titles {
+    pub list: Vec<Title>,
+    pub style: TitleStyle,
+    /// The one asked for, and the one seen: to change, one goes and then the other comes.
+    #[serde(skip)]
+    pub air: Option<Title>,
+    #[serde(skip)]
+    pub shown: Option<Title>,
+    #[serde(skip)]
+    pub level: f32,
+    /// Already drawn, and so it can come in.
+    #[serde(skip)]
+    pub ready: bool,
+    #[serde(skip)]
+    pub preview: Option<Title>,
+}
+
+impl Titles {
+    fn number(&self, n: Option<usize>) -> Result<Option<Title>, String> {
+        n.map(|n| n.checked_sub(1).and_then(|i| self.list.get(i)).cloned().ok_or_else(|| format!("no existe el rótulo {n}"))).transpose()
+    }
+
+    pub fn put(&mut self, n: Option<usize>) -> Result<(), String> {
+        self.air = self.number(n)?;
+        self.preview = None;
+        Ok(())
+    }
+
+    pub fn look(&mut self, n: Option<usize>) -> Result<(), String> {
+        self.preview = self.number(n)?;
+        Ok(())
+    }
+
+    pub fn set(&mut self, mut list: Vec<Title>) -> Result<(), String> {
+        if list.len() > TITLES {
+            return Err(format!("caben {TITLES} rótulos como mucho"));
+        }
+        for t in &mut list {
+            for text in [&mut t.name, &mut t.role] {
+                *text = text.chars().filter(|c| !c.is_control()).take(TITLE_CHARS).collect();
+            }
+        }
+        // The one being got ready is seen as it is written.
+        if let Some(i) = self.preview.as_ref().and_then(|p| self.list.iter().position(|t| t == p)) && list.len() == self.list.len() {
+            self.preview = Some(list[i].clone());
+        }
+        self.list = list;
+        Ok(())
+    }
+
+    /// The one of the preview: what is being got ready or, if nothing, what is on air.
+    pub fn ahead(&self) -> Option<&Title> {
+        self.preview.as_ref().or(self.air.as_ref())
+    }
+
+    fn step(&mut self, ms: f32) {
+        // Half to go and half to come.
+        let change = ms / (self.style.ms.max(1) as f32);
+        if self.air == self.shown {
+            if self.shown.is_some() && (self.ready || self.level > 0.0) {
+                self.level = (self.level + change).min(1.0);
+            }
+        } else {
+            self.level = (self.level - change).max(0.0);
+            if self.level == 0.0 {
+                self.shown = self.air.clone();
+                self.ready = false;
+            }
+        }
+    }
+
+    pub fn state(&self) -> TitlesState {
+        TitlesState { list: self.list.clone(), style: self.style.clone(), air: self.air.clone(), level: self.level, preview: self.preview.clone() }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    #[serde(flatten)]
+    pub config: Logo,
+    pub on: bool,
+    #[serde(skip)]
+    pub level: f32,
+    #[serde(skip)]
+    pub ready: bool,
+    #[serde(skip)]
+    pub preview: bool,
+}
+
+impl Mark {
+    pub fn seen(&self, ahead: bool) -> f32 {
+        if ahead { if self.preview || self.on { 1.0 } else { 0.0 } } else { self.level }
+    }
+
+    pub fn state(&self, trouble: Option<String>) -> LogoState {
+        LogoState { config: self.config.clone(), on: self.on, level: self.level, preview: self.preview, trouble }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mixer {
@@ -40,6 +143,8 @@ pub struct Mixer {
     pub ms: u32,
     pub aux: Vec<Bus>,
     pub pips: Vec<Layer>,
+    pub titles: Titles,
+    pub logo: Mark,
     #[serde(skip)]
     pub position: f32,
     #[serde(skip)]
@@ -52,7 +157,7 @@ pub struct Mixer {
 
 impl Default for Mixer {
     fn default() -> Mixer {
-        Mixer { program: 1, preview: 2, effect: Effect::Mix, ms: 1000, aux: vec![Bus::Program; AUXES], pips: (0..PIPS).map(first).collect(), position: 0.0, running: false, ftb: false, ftb_level: 0.0 }
+        Mixer { program: 1, preview: 2, effect: Effect::Mix, ms: 1000, aux: vec![Bus::Program; AUXES], pips: (0..PIPS).map(first).collect(), titles: Titles::default(), logo: Mark::default(), position: 0.0, running: false, ftb: false, ftb_level: 0.0 }
     }
 }
 
@@ -84,6 +189,9 @@ impl Mixer {
         for p in &mut self.pips {
             p.config.repair();
         }
+        self.titles.list.truncate(TITLES);
+        self.titles.style.repair();
+        self.logo.config.repair();
     }
 
     pub fn pip(&mut self, n: usize) -> Result<&mut Layer, String> {
@@ -155,6 +263,10 @@ impl Mixer {
             let change = seconds * 1000.0 / p.config.ms.max(1) as f32;
             p.level = if p.on { (p.level + change).min(1.0) } else { (p.level - change).max(0.0) };
         }
+        self.titles.step(seconds * 1000.0);
+        let logo = &mut self.logo;
+        let change = seconds * 1000.0 / logo.config.ms.max(1) as f32;
+        logo.level = if !logo.on { (logo.level - change).max(0.0) } else if logo.ready { (logo.level + change).min(1.0) } else { logo.level };
         let change = seconds / FTB_SECONDS;
         self.ftb_level = if self.ftb { (self.ftb_level + change).min(1.0) } else { (self.ftb_level - change).max(0.0) };
     }
@@ -235,6 +347,39 @@ mod tests {
         (p.on, p.config.ms) = (false, 0);
         m.step(0.02);
         assert_eq!(m.pips[0].level, 0.0);
+    }
+
+    #[test]
+    fn titles_take_turns() {
+        let mut m = Mixer::default();
+        let named = |n: &str| Title { name: n.into(), ..Default::default() };
+        m.titles.set(vec![named("Ana"), named("Luis\n")]).unwrap();
+        assert!(m.titles.put(Some(3)).is_err() && m.titles.put(Some(0)).is_err());
+        m.titles.style.ms = 40;
+        m.titles.put(Some(1)).unwrap();
+        for _ in 0..5 {
+            m.step(0.02);
+        }
+        // It waits to be drawn.
+        assert_eq!((m.titles.level, m.titles.shown.clone()), (0.0, Some(named("Ana"))));
+        m.titles.ready = true;
+        for _ in 0..2 {
+            m.step(0.02);
+        }
+        assert_eq!(m.titles.level, 1.0);
+        // Changing the list does not touch what is on air; the other one waits for it to go.
+        m.titles.set(vec![named("Eva"), named("Luis")]).unwrap();
+        m.titles.put(Some(2)).unwrap();
+        m.step(0.02);
+        assert_eq!((m.titles.level, m.titles.shown.clone()), (0.5, Some(named("Ana"))));
+        m.step(0.02);
+        assert_eq!((m.titles.level, m.titles.shown.clone(), m.titles.ready), (0.0, Some(named("Luis")), false));
+        m.titles.look(Some(1)).unwrap();
+        m.titles.set(vec![named("Eva G."), named("Luis")]).unwrap();
+        assert_eq!(m.titles.ahead(), Some(&named("Eva G.")));
+        m.titles.put(None).unwrap();
+        m.step(1.0);
+        assert_eq!((m.titles.shown.clone(), m.titles.ahead()), (None, None));
     }
 
     #[test]

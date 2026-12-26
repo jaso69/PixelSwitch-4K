@@ -196,8 +196,13 @@ impl Gpu {
                 }
             });
         }
-        let texture = self.device.create_texture_with_data(&self.queue, &descriptor(w, h, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING), Default::default(), &data);
-        (self.bind(&texture.create_view(&Default::default()), &self.none, &self.params()), w, h)
+        (self.still(w, h, &data), w, h)
+    }
+
+    /// To paint a picture that does not change: straight RGBA.
+    pub fn still(&self, width: u32, height: u32, data: &[u8]) -> wgpu::BindGroup {
+        let texture = self.device.create_texture_with_data(&self.queue, &descriptor(width, height, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING), Default::default(), data);
+        self.bind(&texture.create_view(&Default::default()), &self.none, &self.params())
     }
 
     /// Draws `quads`, back to front, over black. `area`: the part of the target in use.
