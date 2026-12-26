@@ -55,15 +55,39 @@ struct Full { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
     return vec4<f32>(rgb * (1.0 - params.a.z), 1.0);
 }
 
-struct In { @location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32> };
-struct Quad { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
+struct In { @location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) key: vec4<f32>, @location(4) spill: f32 };
+struct Quad { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32>, @location(2) @interpolate(flat) key: vec4<f32>, @location(3) @interpolate(flat) spill: f32 };
 
 @vertex fn quad(i: In) -> Quad {
     var o: Quad;
     o.pos = vec4<f32>(i.pos, 0.0, 1.0);
     o.uv = i.uv;
     o.color = i.color;
+    o.key = i.key;
+    o.spill = i.spill;
     return o;
+}
+
+// Without the colour of the key, if there is one. Only the colour is looked at, and not
+// the light, so that shadows on the cloth go too. What is at more than 45 degrees from
+// the key in the colour wheel (skin, yellow, white, black) has nothing of it.
+fn cut(t: vec4<f32>, key: vec4<f32>, spill: f32) -> vec4<f32> {
+    if (key.w <= 0.0) { return t; }
+    let y = dot(t.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    var c = vec2<f32>((t.b - y) / 1.8556, (t.r - y) / 1.5748);
+    let much = max(dot(c, key.xy) - abs(c.x * key.y - c.y * key.x), 0.0);
+    c -= key.xy / dot(key.xy, key.xy) * much * spill;
+    let r = y + 1.5748 * c.y;
+    let b = y + 1.8556 * c.x;
+    var rgb = vec3<f32>(r, (y - 0.2126 * r - 0.0722 * b) / 0.7152, b);
+    // At the edge of skin the mixture with the cloth is out of those 45 degrees: nothing
+    // is left greener (or bluer) than its other colours.
+    if (key.x < 0.0 && key.y < 0.0) {
+        rgb.g = mix(rgb.g, min(rgb.g, max(rgb.r, rgb.b)), spill);
+    } else if (key.x > 0.0 && key.x > key.y) {
+        rgb.b = mix(rgb.b, min(rgb.b, max(rgb.r, rgb.g)), spill);
+    }
+    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), t.a * (1.0 - smoothstep(key.z, key.w, much)));
 }
 
 // A picture at any size. Made much smaller, it is averaged so that thin lines do not
@@ -74,7 +98,7 @@ struct Quad { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @lo
     let size = vec2<f32>(textureDimensions(tex_a));
     let shrink = max(abs(dx.x) * size.x, abs(dy.y) * size.y);
     if (shrink < 1.5) {
-        return textureSampleLevel(tex_a, samp, i.uv, 0.0) * i.color;
+        return cut(textureSampleLevel(tex_a, samp, i.uv, 0.0), i.key, i.spill) * i.color;
     }
     var sum = vec4<f32>(0.0);
     for (var x = 0; x < 3; x++) {
@@ -82,7 +106,7 @@ struct Quad { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @lo
             sum += textureSampleLevel(tex_a, samp, i.uv + dx * (f32(x) - 1.0) / 3.0 + dy * (f32(y) - 1.0) / 3.0, 0.0);
         }
     }
-    return sum / 9.0 * i.color;
+    return cut(sum / 9.0, i.key, i.spill) * i.color;
 }
 
 // The program as video, BT.709 in its usual range: first the light…

@@ -2472,7 +2472,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pixelswitch-hw"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "gstreamer",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "pixelswitch-motor"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "pixelswitch-proto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "pixelswitch-ui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64",

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Context;
-use pixelswitch_proto::{Audio, Bus, CHANNELS, DELAY_MAX_MS, GAIN_MAX_DB, SILENCE_DB, Format, INPUTS, InputConfig, Kind, Pattern, RecordConfig};
+use pixelswitch_proto::{Audio, Bus, CHANNELS, DELAY_MAX_MS, GAIN_MAX_DB, SILENCE_DB, Format, INPUTS, InputConfig, Kind, MEMORIES, Pattern, RecordConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::mixer::Mixer;
@@ -34,6 +35,16 @@ impl StreamConfig {
     }
 }
 
+/// The table as it was: not what belongs to the place (format, monitors, NDI, recordings).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memory {
+    pub name: String,
+    pub inputs: Vec<InputConfig>,
+    pub audio: Audio,
+    pub mixer: Mixer,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Show {
@@ -47,6 +58,8 @@ pub struct Show {
     pub record: RecordConfig,
     pub stream: StreamConfig,
     pub mixer: Mixer,
+    /// Shared, because the whole is copied at every order.
+    pub memories: Vec<Arc<Memory>>,
 }
 
 impl Default for Show {
@@ -58,7 +71,7 @@ impl Default for Show {
         ];
         inputs.resize_with(INPUTS, Default::default);
         // No outputs: the first time, no monitor is taken without asking.
-        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), audio: Audio::default(), record: Default::default(), stream: Default::default(), mixer: Mixer::default() }
+        Show { format: Format::default(), inputs, outputs: BTreeMap::new(), ndi: Vec::new(), audio: Audio::default(), record: Default::default(), stream: Default::default(), mixer: Mixer::default(), memories: Vec::new() }
     }
 }
 
@@ -93,6 +106,14 @@ impl Show {
         show.mixer.repair();
         show.audio.channels.resize_with(CHANNELS, Default::default);
         repair(&mut show.audio);
+        show.memories.truncate(MEMORIES);
+        for m in &mut show.memories {
+            let m = Arc::make_mut(m);
+            m.inputs.resize_with(INPUTS, Default::default);
+            m.mixer.repair();
+            m.audio.channels.resize_with(CHANNELS, Default::default);
+            repair(&mut m.audio);
+        }
         if !show.format.valid() {
             show.format = Format::default();
         }

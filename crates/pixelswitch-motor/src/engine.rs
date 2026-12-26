@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, RecordConfig, Signal, State, Stats, Title, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, Signal, State, Stats, Title, multiview};
 use tracing::{error, warn};
 
 use crate::caption::{self, Drawer, Want};
@@ -21,7 +21,7 @@ use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target, WHOLE};
 use crate::input::{Input, lock};
 use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
-use crate::show::{self, Show};
+use crate::show::{self, Memory, Show};
 use crate::mixer::Layer;
 use crate::sound::{Sound, howls, on_air};
 use crate::take::{self, Take, Where};
@@ -334,7 +334,7 @@ impl Engine {
         let multiview = self.wanted(Bus::Multiview, frame);
         if self.dressed() && (multiview || self.wanted(Bus::Preview, frame)) {
             let over = self.pips(true).into_iter().chain(self.captions(true));
-            let mut quads = vec![Quad { rect: WHOLE, color: [1.0; 4], picture: Some(&self.slots[to].picture.target.bind), part: WHOLE }];
+            let mut quads = vec![Quad { rect: WHOLE, color: [1.0; 4], picture: Some(&self.slots[to].picture.target.bind), part: WHOLE, key: None }];
             quads.extend(over);
             gpu.paint(&mut enc, &self.ahead.view, FORMAT, None, &quads);
         }
@@ -432,7 +432,7 @@ impl Engine {
             let c = &m.logo.config;
             let tall = (h * c.size).round().max(1.0);
             let wide = (*pw as f32 * tall / *ph as f32).round();
-            quads.push(Quad { rect: place((wide, tall), c.across, c.down, (0.03, 0.053)), color: [light, light, light, seen], picture: Some(picture), part: WHOLE });
+            quads.push(Quad { rect: place((wide, tall), c.across, c.down, (0.03, 0.053)), color: [light, light, light, seen], picture: Some(picture), part: WHOLE, key: None });
         }
         let t = &m.titles;
         let (slot, seen) = match ahead {
@@ -443,7 +443,7 @@ impl Engine {
         };
         if seen > 0.0 && let Some((_, picture, pw, ph)) = drawn(slot) {
             let down = if t.style.top { 0.0 } else { 1.0 };
-            quads.push(Quad { rect: place((*pw as f32, *ph as f32), t.style.across, down, (0.05, 0.08)), color: [light, light, light, seen], picture: Some(picture), part: WHOLE });
+            quads.push(Quad { rect: place((*pw as f32, *ph as f32), t.style.across, down, (0.05, 0.08)), color: [light, light, light, seen], picture: Some(picture), part: WHOLE, key: None });
         }
         quads
     }
@@ -481,14 +481,16 @@ impl Engine {
                 color: [light, light, light, seen],
                 picture: Some(&self.slots[c.source - 1].picture.target.bind),
                 part: [l, t, 1.0 - l - r, 1.0 - t - b],
+                key: Some(&c.key).filter(|k| k.on),
             });
             let line = (c.border * h).round();
-            if line > 0.0 {
+            // Around someone cut out it would be a frame in the air.
+            if line > 0.0 && !c.key.on {
                 // Four sides, and not a box behind: it would show through in the fades.
                 let (bx, by) = (line / w, line / h);
                 let [r, g, b] = c.color.map(|v| v as f32 / 255.0 * light);
                 for rect in [[x0 - bx, y0 - by, x1 - x0 + 2.0 * bx, by], [x0 - bx, y1, x1 - x0 + 2.0 * bx, by], [x0 - bx, y0, bx, y1 - y0], [x1, y0, bx, y1 - y0]] {
-                    quads.push(Quad { rect, color: [r, g, b, seen], picture: None, part: WHOLE });
+                    quads.push(Quad { rect, color: [r, g, b, seen], picture: None, part: WHOLE, key: None });
                 }
             }
         }
@@ -537,15 +539,15 @@ impl Engine {
                 _ => GREY,
             };
             let (ex, ey) = (edge / w, edge / h);
-            quads.push(Quad { rect: [x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey], color, picture: None, part: WHOLE });
+            quads.push(Quad { rect: [x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey], color, picture: None, part: WHOLE, key: None });
             let inner = [x + ex * 1.5, y + ey * 1.5, tw - ex * 3.0, th - ey * 3.0];
-            quads.push(Quad { rect: inner, color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE });
+            quads.push(Quad { rect: inner, color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE, key: None });
             let (label, lw, lh) = &self.labels[text];
             let (lw, lh) = ((*lw as f32 / w).min(inner[2] * 0.94), *lh as f32 / h);
             let pad = size * 0.4 / w;
             let (lx, ly) = (inner[0] + (inner[2] - lw) / 2.0, inner[1] + inner[3] - lh * 1.3);
-            quads.push(Quad { rect: [lx - pad, ly, lw + pad * 2.0, lh], color: [0.0, 0.0, 0.0, 0.65], picture: None, part: WHOLE });
-            quads.push(Quad { rect: [lx, ly, lw, lh], color: [1.0; 4], picture: Some(label), part: WHOLE });
+            quads.push(Quad { rect: [lx - pad, ly, lw + pad * 2.0, lh], color: [0.0, 0.0, 0.0, 0.65], picture: None, part: WHOLE, key: None });
+            quads.push(Quad { rect: [lx, ly, lw, lh], color: [1.0; 4], picture: Some(label), part: WHOLE, key: None });
         }
         self.gpu.paint(enc, &self.multiview.view, FORMAT, None, &quads);
     }
@@ -575,7 +577,7 @@ impl Engine {
             }
             shot.busy = true;
             let (view, texture, buffer) = (shot.target.view.clone(), shot.target.texture.clone(), shot.buffer.clone());
-            let quad = Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE };
+            let quad = Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE, key: None };
             self.gpu.paint(enc, &view, FORMAT, None, &[quad]);
             // 960 × 4 bytes is already a multiple of 256, as the copy asks for.
             enc.copy_texture_to_buffer(
@@ -690,6 +692,17 @@ impl Engine {
             pips: m.pips.iter().map(Layer::state).collect(),
             titles: m.titles.state(),
             logo: m.logo.state(self.art.get(&caption::Slot::Logo).and_then(|a| a.trouble.clone())),
+            memories: self
+                .show
+                .memories
+                .iter()
+                .map(|k| MemoryInfo {
+                    name: k.name.clone(),
+                    inputs: k.inputs.iter().filter(|i| i.source != Default::default()).count(),
+                    titles: k.mixer.titles.list.len(),
+                    program: k.inputs.get(k.mixer.program - 1).map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Entrada {}", k.mixer.program)),
+                })
+                .collect(),
             outputs,
             ndi: self.finder.is_some().then(|| self.sources.clone()),
             ndi_outputs: self.show.ndi.clone(),
@@ -739,7 +752,7 @@ impl Engine {
                     self.tell(id, &Event::Error { message });
                 }
                 // The position of the lever is not saved.
-                let kept = |s: &Show| Show { mixer: crate::mixer::Mixer { position: 0.0, running: false, ftb: false, ftb_level: 0.0, ..s.mixer.clone() }, ..s.clone() };
+                let kept = |s: &Show| Show { mixer: s.mixer.kept(), ..s.clone() };
                 if kept(&before) != kept(&self.show) {
                     self.dirty.get_or_insert_with(Instant::now);
                 }
@@ -795,14 +808,48 @@ impl Engine {
                 if !(1..=INPUTS).contains(&input) {
                     return Err(format!("no existe la entrada {input}"));
                 }
-                let (config, slot) = (&mut self.show.inputs[input - 1], &mut self.slots[input - 1]);
-                // Only the name changes: the picture is not interrupted.
-                if config.source != source {
-                    let idle = Input::idle();
-                    let before = std::mem::replace(&mut slot.input, idle);
-                    slot.input = Input::start(source.clone(), self.show.format, self.sound.feed(input - 1), Some(before));
+                self.set_input(input - 1, InputConfig { name: name.chars().take(NAME_CHARS).collect(), source });
+            }
+            Command::SaveMemory { memory, name } => {
+                let i = memory.map(|n| self.memory(n)).transpose()?;
+                if i.is_none() && self.show.memories.len() >= MEMORIES {
+                    return Err(format!("caben {MEMORIES} memorias como mucho"));
                 }
-                *config = InputConfig { name: name.chars().take(40).collect(), source };
+                let name = match (tidy(&name), i) {
+                    (n, _) if !n.is_empty() => n,
+                    (_, Some(i)) => self.show.memories[i].name.clone(),
+                    _ => format!("Memoria {}", self.show.memories.len() + 1),
+                };
+                let new = Arc::new(Memory { name, inputs: self.show.inputs.clone(), audio: self.show.audio.clone(), mixer: self.show.mixer.kept() });
+                match i {
+                    Some(i) => self.show.memories[i] = new,
+                    None => self.show.memories.push(new),
+                }
+            }
+            Command::LoadMemory { memory, scene } => {
+                let kept = self.show.memories[self.memory(memory)?].clone();
+                // Before touching anything: all of it or nothing.
+                self.show.mixer.idle()?;
+                if !scene {
+                    // Where the sound goes belongs to the place, not to the event.
+                    self.set_sound(Audio { outputs: self.show.audio.outputs.clone(), ..kept.audio.clone() })?;
+                    for (i, config) in kept.inputs.iter().enumerate() {
+                        self.set_input(i, config.clone());
+                    }
+                }
+                self.show.mixer.load(&kept.mixer, scene)?;
+            }
+            Command::RenameMemory { memory, name } => {
+                let i = self.memory(memory)?;
+                let name = tidy(&name);
+                if name.is_empty() {
+                    return Err("la memoria necesita un nombre".into());
+                }
+                Arc::make_mut(&mut self.show.memories[i]).name = name;
+            }
+            Command::DeleteMemory { memory } => {
+                let i = self.memory(memory)?;
+                self.show.memories.remove(i);
             }
             Command::SetOutput { monitor, bus } => {
                 match bus {
@@ -913,6 +960,21 @@ impl Engine {
         Ok(())
     }
 
+    /// Its place, from its number.
+    fn memory(&self, n: usize) -> Result<usize, String> {
+        n.checked_sub(1).filter(|i| *i < self.show.memories.len()).ok_or_else(|| format!("no existe la memoria {n}"))
+    }
+
+    fn set_input(&mut self, i: usize, new: InputConfig) {
+        let (config, slot) = (&mut self.show.inputs[i], &mut self.slots[i]);
+        // Only the name changes: the picture is not interrupted.
+        if config.source != new.source {
+            let before = std::mem::replace(&mut slot.input, Input::idle());
+            slot.input = Input::start(new.source.clone(), self.show.format, self.sound.feed(i), Some(before));
+        }
+        *config = new;
+    }
+
     fn record_dir(&self) -> PathBuf {
         self.show.record.dir.as_ref().map_or_else(take::default_dir, PathBuf::from)
     }
@@ -958,6 +1020,11 @@ impl Engine {
             .map(|(n, (s, c))| Slot { input: Input::start(c.source.clone(), self.show.format, self.sound.feed(n), Some(s.input)), picture: Picture::new(&self.gpu, width, height), lit: false })
             .collect();
     }
+}
+
+/// A name in one line.
+fn tidy(name: &str) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(NAME_CHARS).collect()
 }
 
 /// When frame number `n` is due.

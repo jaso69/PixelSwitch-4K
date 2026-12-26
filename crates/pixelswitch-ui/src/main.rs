@@ -3,6 +3,7 @@
 //! engine says, so there may be several at once.
 
 mod files;
+mod memory;
 mod motor;
 mod net;
 mod pip;
@@ -12,9 +13,10 @@ mod take;
 mod theme;
 mod titles;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Key, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
 use pixelswitch_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, SoundDevice, State, multiview};
 use net::{Link, Net};
 
@@ -23,6 +25,7 @@ enum Page {
     Mixer,
     Pip,
     Titles,
+    Memories,
     Inputs,
     Sound,
     Outputs,
@@ -39,9 +42,12 @@ pub struct App {
     pub state: Option<State>,
     /// Live, of `viewing`.
     pub picture: Option<TextureHandle>,
+    /// The same, to look at its colours.
+    pub pixels: Option<Arc<ColorImage>>,
     viewing: Bus,
     pub pip: pip::Editor,
     pub titles: titles::Editor,
+    pub memory: memory::Editor,
     /// Choosing a file.
     pub browser: Option<files::Browser>,
     /// The folder of the last one chosen.
@@ -97,7 +103,7 @@ fn main() -> anyhow::Result<()> {
         Some(a) => (format!("{a}:{PORT}"), None),
     };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("PixelSwitch 4K").with_app_id("pixelswitch").with_inner_size([1280.0, 860.0]).with_min_inner_size([900.0, 600.0]),
+        viewport: egui::ViewportBuilder::default().with_title("PixelSwitch 4K").with_app_id("pixelswitch").with_inner_size([1280.0, 860.0]).with_min_inner_size([1100.0, 640.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -112,9 +118,11 @@ fn main() -> anyhow::Result<()> {
                 closing: false,
                 state: None,
                 picture: None,
+                pixels: None,
                 viewing: Bus::Multiview,
                 pip: Default::default(),
                 titles: Default::default(),
+                memory: Default::default(),
                 browser: None,
                 last_dir: None,
                 devices: Vec::new(),
@@ -163,6 +171,10 @@ impl App {
         self.link.send(&order);
     }
 
+    pub fn warn(&mut self, text: &str) {
+        self.message = Some((text.into(), Instant::now()));
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.link.rx.try_recv() {
             match msg {
@@ -188,10 +200,14 @@ impl App {
                     self.lever = None;
                 }
                 Net::Picture(bus, _) if bus != self.viewing => {}
-                Net::Picture(_, p) => match &mut self.picture {
-                    Some(t) => t.set(p, TextureOptions::LINEAR),
-                    None => self.picture = Some(ctx.load_texture("directo", p, TextureOptions::LINEAR)),
-                },
+                Net::Picture(_, p) => {
+                    let p = Arc::new(p);
+                    self.pixels = Some(p.clone());
+                    match &mut self.picture {
+                        Some(t) => t.set(p, TextureOptions::LINEAR),
+                        None => self.picture = Some(ctx.load_texture("directo", p, TextureOptions::LINEAR)),
+                    }
+                }
             }
         }
         if self.message.as_ref().is_some_and(|m| m.1.elapsed() > Duration::from_secs(5)) {
@@ -201,11 +217,12 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("PiP", Page::Pip), ("Rótulos", Page::Titles), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("PiP y croma", Page::Pip), ("Rótulos", Page::Titles), ("Memorias", Page::Memories), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
                     self.take = None;
+                    self.pip.stop_picking();
                     if matches!(page, Page::Inputs | Page::Sound) {
                         self.send(Command::Scan);
                     }
@@ -216,11 +233,14 @@ impl App {
                 ui.colored_label(theme::WARN, m);
             }
             let Some(s) = &self.state else { return };
+            let room = ui.available_width() - if s.record.on || s.stream.on { 200.0 } else { 0.0 };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let slow = s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0;
-                ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost))
-                    .on_hover_text(format!("{}\n{} ms por fotograma, {} el peor", s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
-                sound::small_meter(ui, &self.meters, s.audio.mute);
+                ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, if room > 400.0 { format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost) } else { format!("{:.1} fps", s.stats.fps) })
+                    .on_hover_text(format!("{} · {} perdidos\n{}\n{} ms por fotograma, {} el peor", s.format, s.stats.lost, s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
+                if room > 200.0 {
+                    sound::small_meter(ui, &self.meters, s.audio.mute);
+                }
                 if take::lights(ui, s) {
                     self.page = Page::Take;
                 }
@@ -312,10 +332,10 @@ impl App {
 
     fn mixer(&mut self, ui: &mut Ui) {
         let Some(s) = self.state.clone() else { return };
-        const KEYS: f32 = 288.0;
+        let keys = if s.memories.is_empty() { 288.0 } else { 328.0 };
         let room = ui.available_size();
         let aspect = s.format.width as f32 / s.format.height as f32;
-        let height = (room.y - KEYS).max(150.0).min(room.x / aspect);
+        let height = (room.y - keys).max(150.0).min(room.x / aspect);
         ui.vertical_centered(|ui| {
             let (rect, response) = ui.allocate_exact_size(Vec2::new(height * aspect, height), Sense::click());
             if let Some(t) = &self.picture {
@@ -365,6 +385,9 @@ impl App {
                 }
                 if titles::row(self, ui, &s) {
                     self.page = Page::Titles;
+                }
+                if !s.memories.is_empty() && memory::row(self, ui, &s) {
+                    self.page = Page::Memories;
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -462,15 +485,20 @@ impl eframe::App for App {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(self.waiting()).size(20.0).color(theme::WARN)));
                 return;
             }
-            let view = if matches!(self.page, Page::Pip | Page::Titles) { Bus::Preview } else { Bus::Multiview };
+            let view = match self.page {
+                Page::Pip => self.pip.picking().map_or(Bus::Preview, Bus::Input),
+                Page::Titles => Bus::Preview,
+                _ => Bus::Multiview,
+            };
             if view != self.viewing {
-                (self.viewing, self.picture) = (view, None);
+                (self.viewing, self.picture, self.pixels) = (view, None, None);
                 self.send(Command::View { bus: Some(view) });
             }
             match self.page {
                 Page::Mixer => self.mixer(ui),
                 Page::Pip => pip::page(self, ui),
                 Page::Titles => titles::page(self, ui),
+                Page::Memories => memory::page(self, ui),
                 Page::Inputs => setup::inputs(self, ui),
                 Page::Sound => sound::page(self, ui),
                 Page::Outputs => setup::outputs(self, ui),

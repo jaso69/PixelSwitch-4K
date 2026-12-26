@@ -198,6 +198,40 @@ impl Mixer {
         n.checked_sub(1).and_then(|i| self.pips.get_mut(i)).ok_or_else(|| format!("no existe el PiP {n}"))
     }
 
+    /// What is kept of it: nothing of what is halfway.
+    pub fn kept(&self) -> Mixer {
+        let mut m = Mixer { position: 0.0, running: false, ftb: false, ftb_level: 0.0, ..self.clone() };
+        for p in &mut m.pips {
+            *p = Layer { config: p.config.clone(), on: p.on, ..Default::default() };
+        }
+        m.titles = Titles { list: m.titles.list, style: m.titles.style, ..Default::default() };
+        m.logo = Mark { config: m.logo.config, on: m.logo.on, ..Default::default() };
+        m
+    }
+
+    /// Becomes that one; what was seen and is not in it fades out. `scene`: the names stay,
+    /// and the program changes with the transition.
+    pub fn load(&mut self, kept: &Mixer, scene: bool) -> Result<(), String> {
+        self.idle()?;
+        let mut new = kept.kept();
+        (new.ftb, new.ftb_level) = (self.ftb, self.ftb_level);
+        for (new, old) in new.pips.iter_mut().zip(&self.pips) {
+            new.level = old.level;
+        }
+        (new.logo.level, new.logo.ready) = (self.logo.level, self.logo.ready);
+        if scene {
+            new.titles = self.titles.clone();
+            if new.program != self.program {
+                (new.program, new.preview) = (self.program, new.program);
+                new.auto();
+            }
+        } else {
+            (new.titles.shown, new.titles.level, new.titles.ready) = (self.titles.shown.take(), self.titles.level, self.titles.ready);
+        }
+        *self = new;
+        Ok(())
+    }
+
     fn swap(&mut self) {
         std::mem::swap(&mut self.program, &mut self.preview);
         self.position = 0.0;
@@ -206,7 +240,7 @@ impl Mixer {
 
     /// Both pictures are on air in the middle of a transition: changing either would be
     /// seen as a jump.
-    fn idle(&self) -> Result<(), String> {
+    pub fn idle(&self) -> Result<(), String> {
         if self.position > 0.0 || self.running { Err("hay una transición a medias: termínala con AUTO, CUT o la palanca".into()) } else { Ok(()) }
     }
 
@@ -380,6 +414,42 @@ mod tests {
         m.titles.put(None).unwrap();
         m.step(1.0);
         assert_eq!((m.titles.shown.clone(), m.titles.ahead()), (None, None));
+    }
+
+    #[test]
+    fn memories() {
+        let mut m = Mixer::default();
+        let ana = Title { name: "Ana".into(), ..Default::default() };
+        m.titles.set(vec![ana.clone()]).unwrap();
+        (m.program, m.preview, m.ms) = (4, 5, 100);
+        m.pip(2).unwrap().on = true;
+        let kept = m.kept();
+        assert_eq!(serde_json::from_str::<Mixer>(&serde_json::to_string(&kept).unwrap()).unwrap(), kept);
+
+        let mut now = Mixer::default();
+        now.pip(1).unwrap().on = true;
+        now.titles.set(vec![Title { name: "Luis".into(), ..Default::default() }]).unwrap();
+        now.titles.ready = true;
+        now.titles.put(Some(1)).unwrap();
+        now.step(1.0);
+        now.titles.ready = true;
+        now.step(1.0);
+        now.tbar(0.5).unwrap();
+        assert!(now.load(&kept, false).is_err());
+        now.tbar(0.0).unwrap();
+        // The scene: by the transition, and the name stays on air.
+        let mut scene = now.clone();
+        scene.load(&kept, true).unwrap();
+        assert_eq!((on_air(&scene), scene.running, scene.titles.level), ((1, 4), true, 1.0));
+        assert_eq!((scene.pips[0].on, scene.pips[0].level, scene.pips[1].on), (false, 1.0, true));
+        scene.step(0.2);
+        assert_eq!((on_air(&scene), scene.titles.list[0].name.as_str()), ((4, 1), "Luis"));
+        // All of it: at once, and the name that was on air goes out by itself.
+        now.load(&kept, false).unwrap();
+        assert_eq!((on_air(&now), now.running, now.titles.list.clone(), now.titles.level), ((4, 5), false, vec![ana], 1.0));
+        now.step(1.0);
+        assert_eq!((now.titles.level, now.pips[1].level), (0.0, 1.0));
+        assert_eq!(now.kept(), kept);
     }
 
     #[test]

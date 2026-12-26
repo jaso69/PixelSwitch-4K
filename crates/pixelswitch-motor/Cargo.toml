@@ -24,7 +24,7 @@ pixelswitch-hw = { path = "../pixelswitch-hw" }
 pixelswitch-proto = { path = "../pixelswitch-proto" }
 pollster = "0.4"
 rustix = { version = "1", features = ["fs"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

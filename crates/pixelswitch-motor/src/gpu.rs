@@ -8,7 +8,7 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use anyhow::Context;
 use gstreamer_video as gst_video;
 use gst_video::prelude::*;
-use pixelswitch_proto::Effect;
+use pixelswitch_proto::{Effect, Key};
 use tracing::{error, info};
 use wgpu::util::DeviceExt;
 
@@ -17,7 +17,7 @@ use crate::upload::Uploads;
 
 /// The buses' own format. Not sRGB: the values of the video go through as they are.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const QUAD_BYTES: u64 = 8 * 4;
+const QUAD_FLOATS: usize = 13;
 
 pub struct Gpu {
     pub device: wgpu::Device,
@@ -77,6 +77,8 @@ pub struct Quad<'a> {
     pub picture: Option<&'a wgpu::BindGroup>,
     /// The part of the picture that is seen: x, y, width and height.
     pub part: [f32; 4],
+    /// The colour that is not seen.
+    pub key: Option<&'a Key>,
 }
 
 fn bytes(values: &[f32]) -> Vec<u8> {
@@ -216,14 +218,16 @@ impl Gpu {
     }
 
     fn quads(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, format: wgpu::TextureFormat, area: Option<[f32; 4]>, quads: &[Quad], load: wgpu::LoadOp<wgpu::Color>) {
-        let mut vertices = Vec::with_capacity(quads.len() * 48);
+        let mut vertices = Vec::with_capacity(quads.len() * 6 * QUAD_FLOATS);
         for q in quads {
             let [x, y, w, h] = q.rect;
             let [px0, py0, pw, ph] = q.part;
             let (x0, x1, y0, y1) = (x * 2.0 - 1.0, (x + w) * 2.0 - 1.0, 1.0 - y * 2.0, 1.0 - (y + h) * 2.0);
+            let key = keying(q.key);
             for (px, py, u, v) in [(x0, y0, 0.0, 0.0), (x1, y0, 1.0, 0.0), (x0, y1, 0.0, 1.0), (x0, y1, 0.0, 1.0), (x1, y0, 1.0, 0.0), (x1, y1, 1.0, 1.0)] {
                 vertices.extend([px, py, px0 + u * pw, py0 + v * ph]);
                 vertices.extend(q.color);
+                vertices.extend(key);
             }
         }
         let buffer = (!vertices.is_empty()).then(|| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &bytes(&vertices), usage: wgpu::BufferUsages::VERTEX }));
@@ -270,8 +274,8 @@ fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::S
 
 fn pipeline(device: &wgpu::Device, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, fragment: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     let quads = fragment == "paint";
-    let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
-    let buffers = [Some(wgpu::VertexBufferLayout { array_stride: QUAD_BYTES, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
+    let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32];
+    let buffers = [Some(wgpu::VertexBufferLayout { array_stride: QUAD_FLOATS as u64 * 4, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(fragment),
         layout: Some(layout),
@@ -311,6 +315,15 @@ fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: 
 pub fn fit(aspect: f64, width: f64, height: f64) -> [f32; 4] {
     let (w, h) = if width / height > aspect { (height * aspect, height) } else { (width, width / aspect) };
     [((width - w) / 2.0) as f32, ((height - h) / 2.0) as f32, w as f32, h as f32]
+}
+
+/// For the shader: the colour to take off, divided by its own strength squared; how much of
+/// it something has when it begins to go, and when it is gone; and how much glow is taken.
+fn keying(key: Option<&Key>) -> [f32; 5] {
+    let Some((k, [u, v])) = key.and_then(|k| Some((k, k.hue()?))) else { return [0.0; 5] };
+    let strength = u * u + v * v;
+    let gone = (1.0 - k.reach).max(0.03);
+    [u / strength, v / strength, gone * (1.0 - k.soft) * 0.98, gone, k.spill]
 }
 
 /// How a picture's values become colours.

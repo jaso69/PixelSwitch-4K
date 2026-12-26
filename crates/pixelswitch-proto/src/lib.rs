@@ -23,6 +23,9 @@ pub const PIPS: usize = 2;
 /// Names ready to be shown, and how long they may be.
 pub const TITLES: usize = 200;
 pub const TITLE_CHARS: usize = 90;
+/// Tables kept to be brought back, and how long their names may be.
+pub const MEMORIES: usize = 50;
+pub const NAME_CHARS: usize = 40;
 /// Widest border, as a fraction of the height.
 pub const PIP_BORDER_MAX: f32 = 0.05;
 
@@ -425,6 +428,43 @@ pub struct Folder {
     pub path: String,
 }
 
+/// Taking a colour off an input, to see what is behind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Key {
+    pub on: bool,
+    pub color: [u8; 3],
+    /// How much is taken: 0, only that very colour; 1, all that resembles it.
+    pub reach: f32,
+    /// How gradual the edge is.
+    pub soft: f32,
+    /// How much of its glow is taken off what stays.
+    pub spill: f32,
+}
+
+impl Default for Key {
+    fn default() -> Key {
+        Key { on: false, color: [0, 177, 64], reach: 0.6, soft: 0.5, spill: 1.0 }
+    }
+}
+
+impl Key {
+    pub fn repair(&mut self) {
+        for v in [&mut self.reach, &mut self.soft, &mut self.spill] {
+            *v = within(*v, 0.0, 1.0);
+        }
+    }
+
+    /// Its colour without the light, as blue and red differences (BT.709); None: it is
+    /// almost grey, and there is nothing to tell it by.
+    pub fn hue(&self) -> Option<[f32; 2]> {
+        let [r, g, b] = self.color.map(|v| v as f32 / 255.0);
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let hue = [(b - y) / 1.8556, (r - y) / 1.5748];
+        (hue[0].hypot(hue[1]) > 0.04).then_some(hue)
+    }
+}
+
 /// An input in a box over the program. Everything in fractions of the whole picture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -442,11 +482,13 @@ pub struct Pip {
     pub color: [u8; 3],
     /// How long it takes to come and go.
     pub ms: u32,
+    /// With it on there is no border.
+    pub key: Key,
 }
 
 impl Default for Pip {
     fn default() -> Pip {
-        let mut p = Pip { source: 2, x: 0.0, y: 0.0, size: 0.28, crop: [0.0; 4], border: 0.0, color: [255; 3], ms: 500 };
+        let mut p = Pip { source: 2, x: 0.0, y: 0.0, size: 0.28, crop: [0.0; 4], border: 0.0, color: [255; 3], ms: 500, key: Key::default() };
         p.place(1.0, 1.0);
         p
     }
@@ -495,6 +537,7 @@ impl Pip {
         self.x += x.clamp(0.02 - w, 0.98) - x;
         self.y += y.clamp(0.02 - h, 0.98) - y;
         self.border = within(self.border, 0.0, PIP_BORDER_MAX);
+        self.key.repair();
         self.ms = self.ms.min(MAX_MS);
     }
 }
@@ -508,6 +551,17 @@ pub struct PipState {
     pub level: f32,
     /// Seen in the preview though it is not on air.
     pub preview: bool,
+}
+
+/// What can be known of a memory without loading it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryInfo {
+    pub name: String,
+    /// How many inputs have something, and how many names there are.
+    pub inputs: usize,
+    pub titles: usize,
+    /// What its program was.
+    pub program: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -532,6 +586,8 @@ pub struct State {
     pub titles: TitlesState,
     #[serde(default)]
     pub logo: LogoState,
+    #[serde(default)]
+    pub memories: Vec<MemoryInfo>,
     pub outputs: Vec<OutputState>,
     /// The NDI sources on the network; None: the engine's computer has no NDI.
     #[serde(default)]
@@ -593,6 +649,14 @@ pub enum Command {
     Logo { on: bool },
     LogoPreview { on: bool },
     SetLogo { #[serde(flatten)] config: Logo },
+    /// Keeps the table as it is now: inputs, sound, names, logo and what is on air. In that
+    /// memory, or in a new one.
+    SaveMemory { #[serde(default)] memory: Option<usize>, #[serde(default)] name: String },
+    /// Brings it back. `scene`: only what is seen (program, with the transition, pictures in
+    /// picture, logo and auxiliaries), without touching the inputs, the sound or the names.
+    LoadMemory { memory: usize, #[serde(default)] scene: bool },
+    RenameMemory { memory: usize, name: String },
+    DeleteMemory { memory: usize },
     SetInput { input: usize, name: String, source: Kind },
     SetOutput { monitor: String, bus: Option<Bus> },
     /// Sends a bus by NDI, or stops sending it.
@@ -709,6 +773,10 @@ mod tests {
         );
         assert_eq!(parse(r#"{"cmd":"pip","pip":1,"on":true}"#), Command::Pip { pip: 1, on: true });
         assert_eq!(parse(r#"{"cmd":"set_pip","pip":2,"source":3,"size":0.5}"#), Command::SetPip { pip: 2, config: Pip { source: 3, size: 0.5, ..Default::default() } });
+        let keyed = Pip { key: Key { on: true, color: [0, 0, 255], ..Default::default() }, ..Default::default() };
+        assert_eq!(parse(r#"{"cmd":"set_pip","pip":1,"key":{"on":true,"color":[0,0,255]}}"#), Command::SetPip { pip: 1, config: keyed });
+        assert_eq!(parse(r#"{"cmd":"load_memory","memory":2}"#), Command::LoadMemory { memory: 2, scene: false });
+        assert_eq!(parse(r#"{"cmd":"save_memory","name":"Gala"}"#), Command::SaveMemory { memory: None, name: "Gala".into() });
         assert_eq!(parse(r#"{"cmd":"title","title":3}"#), Command::Title { title: Some(3) });
         assert_eq!(parse(r#"{"cmd":"title"}"#), Command::Title { title: None });
         assert_eq!((FileKind::of("a.b.JPG"), FileKind::of("x.MOV"), FileKind::of("mp4")), (Some(FileKind::Image), Some(FileKind::Video), None));
