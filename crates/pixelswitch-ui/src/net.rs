@@ -13,7 +13,7 @@ use pixelswitch_proto::{Bus, Command, Device, Event, SoundDevice, State};
 
 pub enum Net {
     State(Box<State>),
-    Picture(ColorImage),
+    Picture(Bus, ColorImage),
     /// Video, and sound in and out.
     Devices(Vec<Device>, Vec<SoundDevice>, Vec<SoundDevice>),
     Levels(Vec<[f32; 2]>, [f32; 2]),
@@ -74,10 +74,10 @@ fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, tx: &Sender<Net>, ctx:
             Event::Devices { devices, sound_inputs, sound_outputs } => Net::Devices(devices, sound_inputs, sound_outputs),
             Event::Levels { channels, master } => Net::Levels(channels, master),
             Event::Error { message } => Net::Error(message),
-            Event::Picture { jpeg, .. } => {
+            Event::Picture { bus, jpeg } => {
                 let data = base64::engine::general_purpose::STANDARD.decode(jpeg)?;
                 let rgb = image::load_from_memory_with_format(&data, image::ImageFormat::Jpeg)?.into_rgb8();
-                Net::Picture(ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], rgb.as_raw()))
+                Net::Picture(bus, ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], rgb.as_raw()))
             }
         };
         tx.send(msg)?;

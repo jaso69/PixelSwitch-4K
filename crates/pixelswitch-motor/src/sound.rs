@@ -150,12 +150,15 @@ fn gain(db: f32) -> f32 {
 }
 
 /// How much of each input is on air. In the middle of a transition, so that together they
-/// sound as loud as one.
-pub fn on_air(program: usize, preview: usize, position: f32, black: f32) -> [f32; INPUTS] {
+/// sound as loud as one. `pips`: the input of each picture in picture, and how much of it.
+pub fn on_air(program: usize, preview: usize, position: f32, pips: &[(usize, f32)], black: f32) -> [f32; INPUTS] {
     let mut air = [0.0; INPUTS];
     let angle = position.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
     air[preview - 1] = angle.sin();
     air[program - 1] = if program == preview { 1.0 } else { angle.cos() };
+    for (source, level) in pips {
+        air[source - 1] = air[source - 1].max(*level);
+    }
     air.map(|a| a * (1.0 - black.clamp(0.0, 1.0)))
 }
 
@@ -437,11 +440,12 @@ mod tests {
 
     #[test]
     fn follows_the_picture() {
-        assert_eq!(on_air(1, 2, 0.0, 0.0)[..3], [1.0, 0.0, 0.0]);
-        let half = on_air(1, 2, 0.5, 0.0);
+        assert_eq!(on_air(1, 2, 0.0, &[], 0.0)[..3], [1.0, 0.0, 0.0]);
+        let half = on_air(1, 2, 0.5, &[], 0.0);
         assert!((half[0].powi(2) + half[1].powi(2) - 1.0).abs() < 1e-5);
-        assert_eq!(on_air(3, 3, 0.7, 0.0)[2], 1.0);
-        assert_eq!(on_air(1, 2, 0.3, 1.0), [0.0; INPUTS]);
+        assert_eq!(on_air(3, 3, 0.7, &[], 0.0)[2], 1.0);
+        assert_eq!(on_air(1, 2, 0.3, &[(3, 1.0)], 1.0), [0.0; INPUTS]);
+        assert_eq!(on_air(1, 2, 0.0, &[(1, 0.5), (3, 0.5)], 0.0)[..3], [1.0, 0.0, 0.5]);
         assert_eq!(gain(SILENCE_DB), 0.0);
         assert_eq!(gain(0.0), 1.0);
     }

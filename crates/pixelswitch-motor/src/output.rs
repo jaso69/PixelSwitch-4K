@@ -11,7 +11,7 @@ use anyhow::Context;
 use tracing::{info, warn};
 use winit::window::Window;
 
-use crate::gpu::{Gpu, Quad, fit};
+use crate::gpu::{Gpu, Quad, fit, WHOLE};
 use crate::input::lock;
 
 /// What each output has to show, left by the engine on every frame.
@@ -123,7 +123,7 @@ fn run(gpu: &Gpu, stage: &Stage, window: &Window, surface: &wgpu::Surface, mut c
         };
         let view = frame.texture.create_view(&Default::default());
         let mut enc = gpu.device.create_command_encoder(&Default::default());
-        let quad = picture.as_ref().map(|p| Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(p) });
+        let quad = picture.as_ref().map(|p| Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(p), part: WHOLE });
         let area = fit(aspect.max(0.1), config.width as f64, config.height as f64);
         gpu.paint(&mut enc, &view, config.format, Some(area), quad.as_slice());
         gpu.queue.submit([enc.finish()]);

@@ -4,6 +4,7 @@
 
 mod motor;
 mod net;
+mod pip;
 mod setup;
 mod sound;
 mod take;
@@ -18,6 +19,7 @@ use net::{Link, Net};
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Mixer,
+    Pip,
     Inputs,
     Sound,
     Outputs,
@@ -32,7 +34,10 @@ pub struct App {
     /// Asking what to do with the engine.
     closing: bool,
     pub state: Option<State>,
-    picture: Option<TextureHandle>,
+    /// Live, of `viewing`.
+    pub picture: Option<TextureHandle>,
+    viewing: Bus,
+    pub pip: pip::Editor,
     pub devices: Vec<Device>,
     pub sound_inputs: Vec<SoundDevice>,
     pub sound_outputs: Vec<SoundDevice>,
@@ -99,6 +104,8 @@ fn main() -> anyhow::Result<()> {
                 closing: false,
                 state: None,
                 picture: None,
+                viewing: Bus::Multiview,
+                pip: Default::default(),
                 devices: Vec::new(),
                 sound_inputs: Vec::new(),
                 sound_outputs: Vec::new(),
@@ -154,11 +161,14 @@ impl App {
                 Net::Error(e) => self.message = Some((e, Instant::now())),
                 Net::Gone => {
                     self.state = None;
+                    // What a new connection asks for.
+                    self.viewing = Bus::Multiview;
                     self.lever = None;
                 }
-                Net::Picture(p) => match &mut self.picture {
+                Net::Picture(bus, _) if bus != self.viewing => {}
+                Net::Picture(_, p) => match &mut self.picture {
                     Some(t) => t.set(p, TextureOptions::LINEAR),
-                    None => self.picture = Some(ctx.load_texture("multiview", p, TextureOptions::LINEAR)),
+                    None => self.picture = Some(ctx.load_texture("directo", p, TextureOptions::LINEAR)),
                 },
             }
         }
@@ -169,7 +179,7 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("PiP", Page::Pip), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
@@ -328,6 +338,9 @@ impl App {
                         });
                     }
                 });
+                if pip::row(self, ui, &s) {
+                    self.page = Page::Pip;
+                }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 self.tbar(ui, &s);
@@ -423,8 +436,14 @@ impl eframe::App for App {
                 ui.centered_and_justified(|ui| ui.label(RichText::new(self.waiting()).size(20.0).color(theme::WARN)));
                 return;
             }
+            let view = if self.page == Page::Pip { Bus::Preview } else { Bus::Multiview };
+            if view != self.viewing {
+                (self.viewing, self.picture) = (view, None);
+                self.send(Command::View { bus: Some(view) });
+            }
             match self.page {
                 Page::Mixer => self.mixer(ui),
+                Page::Pip => pip::page(self, ui),
                 Page::Inputs => setup::inputs(self, ui),
                 Page::Sound => sound::page(self, ui),
                 Page::Outputs => setup::outputs(self, ui),

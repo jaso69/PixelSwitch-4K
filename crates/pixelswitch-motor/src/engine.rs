@@ -15,11 +15,12 @@ use tracing::{error, warn};
 
 use crate::control::{Client, Msg, line};
 use crate::film::Film;
-use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target};
+use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target, WHOLE};
 use crate::input::{Input, lock};
 use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
 use crate::show::{self, Show};
+use crate::mixer::Layer;
 use crate::sound::{Sound, howls, on_air};
 use crate::take::{self, Take, Where};
 
@@ -80,6 +81,8 @@ pub struct Engine {
     dirty: Option<Instant>,
     slots: Vec<Slot>,
     program: Target,
+    /// The preview with its pictures in picture, while there are any.
+    ahead: Target,
     multiview: Target,
     black: Target,
     mix: Mix,
@@ -148,6 +151,7 @@ impl Engine {
         let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
         let mut engine = Engine {
             program: gpu.target(width, height),
+            ahead: gpu.target(width, height),
             multiview: gpu.target(width, height),
             black: gpu.target(2, 2),
             mix: Mix::new(&gpu),
@@ -267,6 +271,7 @@ impl Engine {
         match self.show.mixer.resolve(bus) {
             Bus::Program => &self.program,
             Bus::Multiview => &self.multiview,
+            Bus::Preview if self.show.mixer.pips.iter().any(|p| p.seen(true) > 0.0) => &self.ahead,
             Bus::Preview => &self.slots[self.show.mixer.preview - 1].picture.target,
             Bus::Input(n) => self.slots.get(n.wrapping_sub(1)).map_or(&self.black, |s| &s.picture.target),
             Bus::Black | Bus::Aux(_) => &self.black,
@@ -292,10 +297,25 @@ impl Engine {
         }
         self.laps.lap("entradas");
         let m = &self.show.mixer;
-        self.sound.air(on_air(m.program, m.preview, m.position, m.ftb_level));
+        let pips: Vec<_> = m.pips.iter().map(|p| (p.config.source, p.level)).collect();
+        self.sound.air(on_air(m.program, m.preview, m.position, &pips, m.ftb_level));
         let (from, to) = (m.program - 1, m.preview - 1);
         self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
-        self.draw_multiview(&mut enc);
+        let over = self.pips(false);
+        if !over.is_empty() {
+            gpu.paint_over(&mut enc, &self.program, &over);
+        }
+        // The largest pictures to draw, and often nobody is looking.
+        let multiview = self.wanted(Bus::Multiview, frame);
+        let over = if multiview || self.wanted(Bus::Preview, frame) { self.pips(true) } else { Vec::new() };
+        if !over.is_empty() {
+            let mut quads = vec![Quad { rect: WHOLE, color: [1.0; 4], picture: Some(&self.slots[to].picture.target.bind), part: WHOLE }];
+            quads.extend(over);
+            gpu.paint(&mut enc, &self.ahead.view, FORMAT, None, &quads);
+        }
+        if multiview {
+            self.draw_multiview(&mut enc);
+        }
         self.start_shots(&mut enc, frame);
         self.laps.lap("mezcla");
         let mut casts = std::mem::take(&mut self.casts);
@@ -325,10 +345,57 @@ impl Engine {
         self.made += 1;
     }
 
+    /// Whether this frame of the interface's live pictures is one of those sent.
+    fn shot_due(&self, frame: u64) -> bool {
+        frame.is_multiple_of((self.show.format.rate() / VIEW_FPS).round().max(1.0) as u64)
+    }
+
+    /// Whether someone will see that bus in this frame.
+    fn wanted(&self, bus: Bus, frame: u64) -> bool {
+        let is = |b: Bus| self.show.mixer.resolve(b) == bus;
+        self.show.outputs.values().any(|b| is(*b)) || self.casts.iter().any(|c| is(c.bus)) || (self.shot_due(frame) && self.clients.values().any(|c| c.view.is_some_and(is)))
+    }
+
+    /// The pictures in picture as they are now in the program, or in the preview (`ahead`).
+    fn pips(&self, ahead: bool) -> Vec<Quad<'_>> {
+        let (w, h) = (self.show.format.width as f32, self.show.format.height as f32);
+        let m = &self.show.mixer;
+        // They go to black with the rest.
+        let light = if ahead { 1.0 } else { 1.0 - m.ftb_level };
+        let mut quads = Vec::new();
+        for p in &m.pips {
+            let (seen, c) = (p.seen(ahead), &p.config);
+            if seen <= 0.0 {
+                continue;
+            }
+            // In whole pixels, for the edges to be sharp.
+            let [x, y, pw, ph] = c.rect();
+            let (x0, y0) = ((x * w).round() / w, (y * h).round() / h);
+            let (x1, y1) = (((x + pw) * w).round() / w, ((y + ph) * h).round() / h);
+            let [l, t, r, b] = c.crop;
+            quads.push(Quad {
+                rect: [x0, y0, x1 - x0, y1 - y0],
+                color: [light, light, light, seen],
+                picture: Some(&self.slots[c.source - 1].picture.target.bind),
+                part: [l, t, 1.0 - l - r, 1.0 - t - b],
+            });
+            let line = (c.border * h).round();
+            if line > 0.0 {
+                // Four sides, and not a box behind: it would show through in the fades.
+                let (bx, by) = (line / w, line / h);
+                let [r, g, b] = c.color.map(|v| v as f32 / 255.0 * light);
+                for rect in [[x0 - bx, y0 - by, x1 - x0 + 2.0 * bx, by], [x0 - bx, y1, x1 - x0 + 2.0 * bx, by], [x0 - bx, y0, bx, y1 - y0], [x1, y0, bx, y1 - y0]] {
+                    quads.push(Quad { rect, color: [r, g, b, seen], picture: None, part: WHOLE });
+                }
+            }
+        }
+        quads
+    }
+
     fn draw_multiview(&mut self, enc: &mut wgpu::CommandEncoder) {
         let (w, h) = (self.show.format.width as f32, self.show.format.height as f32);
         let m = &self.show.mixer;
-        let in_air = |n: usize| n == m.program || (n == m.preview && m.position > 0.0);
+        let in_air = |n: usize| n == m.program || (n == m.preview && m.position > 0.0) || m.pips.iter().any(|p| p.level > 0.0 && p.config.source == n);
         let mut texts = Vec::new();
         for (bus, _) in multiview() {
             texts.push(match bus {
@@ -367,22 +434,21 @@ impl Engine {
                 _ => GREY,
             };
             let (ex, ey) = (edge / w, edge / h);
-            quads.push(Quad { rect: [x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey], color, picture: None });
+            quads.push(Quad { rect: [x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey], color, picture: None, part: WHOLE });
             let inner = [x + ex * 1.5, y + ey * 1.5, tw - ex * 3.0, th - ey * 3.0];
-            quads.push(Quad { rect: inner, color: [1.0; 4], picture: Some(&self.target(bus).bind) });
+            quads.push(Quad { rect: inner, color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE });
             let (label, lw, lh) = &self.labels[text];
             let (lw, lh) = ((*lw as f32 / w).min(inner[2] * 0.94), *lh as f32 / h);
             let pad = size * 0.4 / w;
             let (lx, ly) = (inner[0] + (inner[2] - lw) / 2.0, inner[1] + inner[3] - lh * 1.3);
-            quads.push(Quad { rect: [lx - pad, ly, lw + pad * 2.0, lh], color: [0.0, 0.0, 0.0, 0.65], picture: None });
-            quads.push(Quad { rect: [lx, ly, lw, lh], color: [1.0; 4], picture: Some(label) });
+            quads.push(Quad { rect: [lx - pad, ly, lw + pad * 2.0, lh], color: [0.0, 0.0, 0.0, 0.65], picture: None, part: WHOLE });
+            quads.push(Quad { rect: [lx, ly, lw, lh], color: [1.0; 4], picture: Some(label), part: WHOLE });
         }
         self.gpu.paint(enc, &self.multiview.view, FORMAT, None, &quads);
     }
 
     fn start_shots(&mut self, enc: &mut wgpu::CommandEncoder, frame: u64) {
-        let every = (self.show.format.rate() / VIEW_FPS).round().max(1.0) as u64;
-        if !frame.is_multiple_of(every) {
+        if !self.shot_due(frame) {
             return;
         }
         let mut wanted: Vec<Bus> = self.clients.values().filter(|c| c.free()).filter_map(|c| c.view).collect();
@@ -406,7 +472,7 @@ impl Engine {
             }
             shot.busy = true;
             let (view, texture, buffer) = (shot.target.view.clone(), shot.target.texture.clone(), shot.buffer.clone());
-            let quad = Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(&self.target(bus).bind) };
+            let quad = Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE };
             self.gpu.paint(enc, &view, FORMAT, None, &[quad]);
             // 960 × 4 bytes is already a multiple of 256, as the copy asks for.
             enc.copy_texture_to_buffer(
@@ -518,6 +584,7 @@ impl Engine {
             ftb: m.ftb,
             ftb_level: m.ftb_level,
             aux: m.aux.clone(),
+            pips: m.pips.iter().map(Layer::state).collect(),
             outputs,
             ndi: self.finder.is_some().then(|| self.sources.clone()),
             ndi_outputs: self.show.ndi.clone(),
@@ -590,6 +657,17 @@ impl Engine {
             Command::Tbar { position } => m.tbar(position)?,
             Command::Ftb => m.ftb = !m.ftb,
             Command::Aux { aux, source } => m.set_aux(aux, source)?,
+            Command::Pip { pip, on } => {
+                let p = m.pip(pip)?;
+                p.on = on;
+                // It was only to get it ready.
+                p.preview = false;
+            }
+            Command::PipPreview { pip, on } => m.pip(pip)?.preview = on,
+            Command::SetPip { pip, mut config } => {
+                config.repair();
+                m.pip(pip)?.config = config;
+            }
             Command::SetInput { input, name, source } => {
                 if !(1..=INPUTS).contains(&input) {
                     return Err(format!("no existe la entrada {input}"));
@@ -735,6 +813,7 @@ impl Engine {
     fn rebuild(&mut self) {
         let Format { width, height, .. } = self.show.format;
         self.program = self.gpu.target(width, height);
+        self.ahead = self.gpu.target(width, height);
         self.multiview = self.gpu.target(width, height);
         self.casts.clear();
         self.cast();

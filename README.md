@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.4.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.4.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.5.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.5.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -22,14 +22,23 @@ En Fedora, los vídeos y cámaras H.264/H.265 pueden necesitar los códecs de
 En la página «Sonido» hay un canal para cada entrada y dos más (EXT) para micros o una mesa de sonido.
 
 - **VÍDEO:** el canal suena cuando su entrada está en el aire, y se funde con ella. **SIEMPRE** y **NO** no dependen de la imagen.
-- Cada canal usa el sonido que viene con su imagen (vídeos, red, NDI) o el de un aparato. Las capturadoras
-  dan el sonido como un aparato aparte: se elige abajo del todo del canal.
+- Cada canal usa el sonido que viene con su imagen (vídeos, red, NDI) o el de un dispositivo. Las capturadoras
+  dan el sonido como un dispositivo aparte: se elige abajo del todo del canal.
 - El retardo (hasta 1 s) sirve para cuadrar un micro con una cámara que llega tarde.
 - El fundido a negro apaga los canales que siguen al vídeo, no los demás.
 - Un doble clic en un fader lo pone a 0 dB. A la salida hay un limitador.
 
-El sonido sale por los aparatos que se marquen, incluidos los monitores HDMI, y por las salidas NDI. De
+El sonido sale por los dispositivos que se marquen, incluidos los monitores HDMI, y por las salidas NDI. De
 fábrica no sale por ninguno. Si se desconecta uno, el canal se calla y vuelve solo: no se cambia a otro.
+
+## PiP: una imagen dentro de otra
+
+Dos recuadros por encima del programa, cada uno con la entrada que se quiera: el ponente sobre la
+presentación, o los dos a medias. En la página «PiP» se colocan arrastrándolos sobre el previo, con
+tamaño, recorte, borde y fundido. «Previo» los enseña solo ahí, para prepararlos sin que salgan; con su
+botón entran en el aire y se quedan aunque cambie el programa.
+
+El sonido de esa entrada, si sigue al vídeo, entra con ella.
 
 ## Grabar y emitir
 
@@ -99,6 +108,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 
 - 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, red (RTSP, SRT…), NDI, color, barras y movimiento.
 - PGM/PVW, CUT, AUTO, palanca, fundido a negro, 5 transiciones, 4 auxiliares y multiview.
+- 2 PiP (una imagen dentro de otra) con recorte, borde y fundido.
 - Sonido estéreo de 10 canales que sigue al vídeo, con faders, vúmetros y retardo.
 - Grabación en MP4 y emisión en directo por RTMP y SRT.
 - Programa, previo, multiview y auxiliares se pueden enviar por NDI.
@@ -106,7 +116,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
-Pendiente: DeckLink; PiP, chroma, rótulos y memorias;
+Pendiente: DeckLink; chroma, rótulos y memorias;
 MIDI/Stream Deck, contraseña para el control por red.
 
 ## Control desde otros sistemas
@@ -117,7 +127,7 @@ TCP, puerto 7410, una orden JSON por línea; el motor contesta con su estado (`"
 printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
-Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`,
+Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `pip`, `pip_preview`, `set_pip`,
 `set_input`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
@@ -133,7 +143,7 @@ sus contraseñas: solo en redes de confianza.
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.
 - `ndi.rs`: fuentes de la red y envío. Recibe y envía el plugin de GStreamer, que carga la librería en marcha.
-- `sound.rs`: la mezcla de sonido, en bloques de 10 ms. `feed.rs`: lo que corrige la diferencia entre los relojes de cada aparato.
+- `sound.rs`: la mezcla de sonido, en bloques de 10 ms. `feed.rs`: lo que corrige la diferencia entre los relojes de cada dispositivo.
 - `film.rs`: el programa como vídeo, convertido por la GPU. `take.rs`: grabaciones y emisiones, cada una con su codificador.
 - `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto.
 - `pixelswitch-hw`: copia de la detección de RPG-Wall (0.1.33). No hay ninguna dependencia de ese proyecto.

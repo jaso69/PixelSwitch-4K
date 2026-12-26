@@ -217,11 +217,11 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.heading("Salida de sonido");
-        if ui.button("Buscar aparatos").clicked() {
+        if ui.button("Buscar dispositivos").clicked() {
             app.send(Command::Scan);
         }
     });
-    ui.label(RichText::new("Las salidas NDI llevan siempre este sonido. El de un monitor HDMI es un aparato más de la lista.").small().color(theme::MUTED));
+    ui.label(RichText::new("Las salidas NDI llevan siempre este sonido. El de un monitor HDMI es un dispositivo más de la lista.").small().color(theme::MUTED));
     let mut all = app.sound_outputs.clone();
     // Chosen ones that are not there now.
     for id in &s.audio.outputs {

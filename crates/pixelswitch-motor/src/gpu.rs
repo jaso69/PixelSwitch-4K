@@ -66,12 +66,17 @@ impl Planes {
     }
 }
 
+/// All of a picture.
+pub const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
 /// A picture in its place: x, y, width and height as fractions of the target.
 pub struct Quad<'a> {
     pub rect: [f32; 4],
     pub color: [f32; 4],
     /// None: just the colour.
     pub picture: Option<&'a wgpu::BindGroup>,
+    /// The part of the picture that is seen: x, y, width and height.
+    pub part: [f32; 4],
 }
 
 fn bytes(values: &[f32]) -> Vec<u8> {
@@ -197,18 +202,28 @@ impl Gpu {
 
     /// Draws `quads`, back to front, over black. `area`: the part of the target in use.
     pub fn paint(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, format: wgpu::TextureFormat, area: Option<[f32; 4]>, quads: &[Quad]) {
+        self.quads(enc, view, format, area, quads, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+    }
+
+    /// Over what the bus already has.
+    pub fn paint_over(&self, enc: &mut wgpu::CommandEncoder, bus: &Target, quads: &[Quad]) {
+        self.quads(enc, &bus.view, FORMAT, None, quads, wgpu::LoadOp::Load);
+    }
+
+    fn quads(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, format: wgpu::TextureFormat, area: Option<[f32; 4]>, quads: &[Quad], load: wgpu::LoadOp<wgpu::Color>) {
         let mut vertices = Vec::with_capacity(quads.len() * 48);
         for q in quads {
             let [x, y, w, h] = q.rect;
+            let [px0, py0, pw, ph] = q.part;
             let (x0, x1, y0, y1) = (x * 2.0 - 1.0, (x + w) * 2.0 - 1.0, 1.0 - y * 2.0, 1.0 - (y + h) * 2.0);
             for (px, py, u, v) in [(x0, y0, 0.0, 0.0), (x1, y0, 1.0, 0.0), (x0, y1, 0.0, 1.0), (x0, y1, 0.0, 1.0), (x1, y0, 1.0, 0.0), (x1, y1, 1.0, 1.0)] {
-                vertices.extend([px, py, u, v]);
+                vertices.extend([px, py, px0 + u * pw, py0 + v * ph]);
                 vertices.extend(q.color);
             }
         }
         let buffer = (!vertices.is_empty()).then(|| self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &bytes(&vertices), usage: wgpu::BufferUsages::VERTEX }));
         let pipeline = lock(&self.paint).entry(format).or_insert_with(|| pipeline(&self.device, &self.shader, &self.pipeline_layout, "paint", format)).clone();
-        let mut pass = pass(enc, view);
+        let mut pass = begin(enc, view, load);
         let Some(buffer) = &buffer else { return };
         if let Some([x, y, w, h]) = area {
             pass.set_viewport(x, y, w, h, 0.0, 1.0);
@@ -271,13 +286,17 @@ fn pipeline(device: &wgpu::Device, shader: &wgpu::ShaderModule, layout: &wgpu::P
 }
 
 fn pass<'a>(enc: &'a mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> wgpu::RenderPass<'a> {
+    begin(enc, view, wgpu::LoadOp::Clear(wgpu::Color::BLACK))
+}
+
+fn begin<'a>(enc: &'a mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: None,
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
             resolve_target: None,
             depth_slice: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         })],
         ..Default::default()
     })

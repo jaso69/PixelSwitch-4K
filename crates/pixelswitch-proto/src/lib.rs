@@ -18,6 +18,10 @@ pub const GAIN_MAX_DB: f32 = 12.0;
 pub const DELAY_MAX_MS: u32 = 1000;
 pub const PORT: u16 = 7410;
 pub const MAX_MS: u32 = 10_000;
+/// Pictures in picture.
+pub const PIPS: usize = 2;
+/// Widest border, as a fraction of the height.
+pub const PIP_BORDER_MAX: f32 = 0.05;
 
 /// A picture that can be sent somewhere. In JSON: `"program"`, `"input3"`, `"aux1"`…
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -285,6 +289,92 @@ pub struct RecordConfig {
     pub mbps: u32,
 }
 
+/// An input in a box over the program. Everything in fractions of the whole picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pip {
+    /// Number of the input.
+    pub source: usize,
+    /// Where the left top corner of the input would be, and its width, if it were not cropped.
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    /// What is taken off the input: left, top, right and bottom.
+    pub crop: [f32; 4],
+    /// Of the height; 0: none.
+    pub border: f32,
+    pub color: [u8; 3],
+    /// How long it takes to come and go.
+    pub ms: u32,
+}
+
+impl Default for Pip {
+    fn default() -> Pip {
+        let mut p = Pip { source: 2, x: 0.0, y: 0.0, size: 0.28, crop: [0.0; 4], border: 0.0, color: [255; 3], ms: 500 };
+        p.place(1.0, 1.0);
+        p
+    }
+}
+
+impl Pip {
+    /// What is seen of it: x, y, width and height.
+    pub fn rect(&self) -> [f32; 4] {
+        let [l, t, r, b] = self.crop;
+        [self.x + self.size * l, self.y + self.size * t, self.size * (1.0 - l - r), self.size * (1.0 - t - b)]
+    }
+
+    /// 0, 0: in the left top corner; 1, 1: in the right bottom one. With a margin.
+    pub fn place(&mut self, across: f32, down: f32) {
+        let [x, y, w, h] = self.rect();
+        let to = |at: f32, length: f32, margin: f32| {
+            let margin = margin.min(((1.0 - length) / 2.0).max(0.0));
+            margin + at * (1.0 - 2.0 * margin - length)
+        };
+        self.x += to(across, w, 0.035) - x;
+        self.y += to(down, h, 0.062) - y;
+    }
+
+    /// Without moving that point of what is seen: 0, 0 is its left top corner.
+    pub fn resize(&mut self, size: f32, across: f32, down: f32) {
+        let [x, y, w, h] = self.rect();
+        self.size = size.clamp(0.05, 1.0);
+        let [x2, y2, w2, h2] = self.rect();
+        self.x += x + w * across - x2 - w2 * across;
+        self.y += y + h * down - y2 - h2 * down;
+    }
+
+    /// Within what makes sense, whatever is asked for.
+    pub fn repair(&mut self) {
+        if !(1..=INPUTS).contains(&self.source) {
+            self.source = 1;
+        }
+        let within = |v: f32, low: f32, high: f32| if v.is_finite() { v.clamp(low, high) } else { low };
+        self.size = within(self.size, 0.05, 1.0);
+        self.crop = self.crop.map(|c| within(c, 0.0, 0.9));
+        // Something has to be left.
+        self.crop[2] = self.crop[2].min(0.95 - self.crop[0]);
+        self.crop[3] = self.crop[3].min(0.95 - self.crop[1]);
+        (self.x, self.y) = (within(self.x, -1.0, 1.0), within(self.y, -1.0, 1.0));
+        // Not lost out of the picture: a bit is always seen.
+        let [x, y, w, h] = self.rect();
+        self.x += x.clamp(0.02 - w, 0.98) - x;
+        self.y += y.clamp(0.02 - h, 0.98) - y;
+        self.border = within(self.border, 0.0, PIP_BORDER_MAX);
+        self.ms = self.ms.min(MAX_MS);
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PipState {
+    #[serde(flatten)]
+    pub config: Pip,
+    /// On air: asked for, and how much of it is seen.
+    pub on: bool,
+    pub level: f32,
+    /// Seen in the preview though it is not on air.
+    pub preview: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub version: String,
@@ -301,6 +391,8 @@ pub struct State {
     pub ftb: bool,
     pub ftb_level: f32,
     pub aux: Vec<Bus>,
+    #[serde(default)]
+    pub pips: Vec<PipState>,
     pub outputs: Vec<OutputState>,
     /// The NDI sources on the network; None: the engine's computer has no NDI.
     #[serde(default)]
@@ -347,6 +439,12 @@ pub enum Command {
     /// Fade to black, or back.
     Ftb,
     Aux { aux: usize, source: Bus },
+    /// Puts a picture in picture on air, or takes it off. 1 or 2.
+    Pip { pip: usize, on: bool },
+    /// Shows it in the preview, to get it ready.
+    PipPreview { pip: usize, on: bool },
+    /// Everything about it: what is not said goes back to what it was at first.
+    SetPip { pip: usize, #[serde(flatten)] config: Pip },
     SetInput { input: usize, name: String, source: Kind },
     SetOutput { monitor: String, bus: Option<Bus> },
     /// Sends a bus by NDI, or stops sending it.
@@ -424,6 +522,27 @@ mod tests {
     }
 
     #[test]
+    fn pip_places() {
+        let near = |a: [f32; 4], b: [f32; 4]| assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4), "{a:?} {b:?}");
+        let mut p = Pip { size: 0.4, crop: [0.25, 0.0, 0.25, 0.5], ..Default::default() };
+        p.place(1.0, 0.0);
+        near(p.rect(), [0.765, 0.062, 0.2, 0.2]);
+        p.resize(0.2, 1.0, 0.0);
+        near(p.rect(), [0.865, 0.062, 0.1, 0.1]);
+        // Larger than what is left by the margins: centred.
+        let mut whole = Pip { size: 1.0, ..Default::default() };
+        whole.place(1.0, 1.0);
+        near(whole.rect(), [0.0, 0.0, 1.0, 1.0]);
+        let mut bad = Pip { source: 40, x: f32::NAN, y: 9.0, size: -3.0, crop: [0.9; 4], border: 7.0, ms: 99_999, ..Default::default() };
+        bad.repair();
+        let [x, y, w, h] = bad.rect();
+        assert!(bad.source == 1 && w > 0.0 && h > 0.0 && x + w > 0.0 && y < 1.0 && bad.ms == MAX_MS);
+        let again = bad.clone();
+        bad.repair();
+        near(bad.rect(), again.rect());
+    }
+
+    #[test]
     fn commands_as_documented() {
         let parse = |s: &str| serde_json::from_str::<Command>(s).unwrap();
         assert_eq!(parse(r#"{"cmd":"cut"}"#), Command::Cut);
@@ -433,6 +552,8 @@ mod tests {
             parse(r#"{"cmd":"set_audio","channel":9,"mode":"on","gain_db":-6}"#),
             Command::SetAudio { channel: 9, audio: AudioChannel { mode: AudioMode::On, gain_db: -6.0, ..Default::default() } }
         );
+        assert_eq!(parse(r#"{"cmd":"pip","pip":1,"on":true}"#), Command::Pip { pip: 1, on: true });
+        assert_eq!(parse(r#"{"cmd":"set_pip","pip":2,"source":3,"size":0.5}"#), Command::SetPip { pip: 2, config: Pip { source: 3, size: 0.5, ..Default::default() } });
         assert_eq!(parse(r#"{"cmd":"set_ndi","bus":"program","on":true}"#), Command::SetNdi { bus: Bus::Program, on: true });
         assert_eq!(parse(r#"{"cmd":"set_input","input":1,"name":"A","source":{"type":"capture","device":"/dev/video0"}}"#), Command::SetInput { input: 1, name: "A".into(), source: Kind::Capture { device: "/dev/video0".into() } });
     }
