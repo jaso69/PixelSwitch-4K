@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.8.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.8.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.9.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.9.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -83,6 +83,25 @@ En «Grabar y emitir», las dos cosas con el programa y el sonido general, y a l
 - Comprime la tarjeta gráfica si puede (NVIDIA, Intel, AMD) y, si no, el procesador.
 - Mientras se graba o se emite no se puede cambiar el formato de la mesa.
 
+## Mandos: Stream Deck y MIDI
+
+Se enchufan al equipo donde está abierta la interfaz, aunque la mesa sea otro, y siguen funcionando con la ventana
+minimizada. Lo que hace cada tecla se ve y se cambia en «Mandos».
+
+- **Stream Deck**: al enchufarlo ya tiene las teclas repartidas según su tamaño, con el nombre de cada entrada y el
+  programa en rojo y el previo en verde. «Más» pasa a las siguientes. En el Stream Deck +, las ruedas son el volumen
+  general y el de las tres primeras entradas; al pulsarlas, se silencian.
+- **MIDI**: se elige lo que tiene que hacer, se pulsa «Aprender» y se toca el botón o el fader. Si tiene luces o faders
+  con motor, siguen a la mesa. El Korg nanoKONTROL2 tiene un reparto preparado (sus luces solo hacen caso si en el
+  programa de Korg están en modo «External»).
+
+Un fader de volumen no actúa hasta que pasa por el nivel que hay, y la palanca hasta que toca un extremo: así nada da un
+salto. Grabar y emitir piden mantener la tecla un segundo.
+
+El permiso para abrir el Stream Deck lo pone el paquete. Si estaba enchufado al instalarlo, hay que desenchufarlo y
+volver a enchufarlo. Compilando a mano: `sudo cp empaquetado/60-pixelswitch.rules /etc/udev/rules.d/`. Cualquier otro
+programa que lo use tiene que estar cerrado.
+
 ## NDI®
 
 Opcional. La librería de NDI es propietaria y no viene con PixelSwitch: cada equipo la
@@ -124,6 +143,7 @@ cerrar la ventana con algo en el aire, pregunta si se deja en marcha o se apaga 
 | `pixelswitch` | Lo normal: interfaz y motor. |
 | `pixelswitch --conectar EQUIPO` | Manejar la mesa de otro equipo, con su contraseña. |
 | `pixelswitch red abrir` / `red cerrar` | Permitirlo o no en este equipo. |
+| `pixelswitch mandos` | Solo los mandos (Stream Deck y MIDI), para una mesa sin interfaz abierta. |
 | `pixelswitch apagar` | Apagar la mesa aunque la interfaz esté cerrada. También con el botón derecho en el icono del menú. |
 | `pixelswitch motor` | Solo el motor, para equipos dedicados. `--help` enseña sus opciones. |
 | `pixelswitch motor --ventana program` | Además, una señal en una ventana, para pruebas. |
@@ -151,7 +171,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
-Pendiente: DeckLink, MIDI/Stream Deck, cifrado del control por red.
+Pendiente: DeckLink, cifrado del control por red.
 
 ## Control desde otros sistemas
 
@@ -191,6 +211,8 @@ Con `pixelswitch motor --escuchar DIRECCIÓN:PUERTO` se fija dónde escucha; des
 ## Cómo está hecho
 
 - `pixelswitch-ui`: el programa: interfaz y arranque del motor (`motor.rs`).
+- `pixelswitch-ui/src/surface.rs`: los mandos, en su propio hilo. `surface/deck.rs`: Stream Deck. `surface/midi.rs`: MIDI.
+  Sin aparato se prueba con `PIXELSWITCH_DECK_PRUEBA=carpeta:5x3`, que deja allí las teclas como imágenes.
 - `pixelswitch-motor/src/input.rs`: un hilo por entrada con su *pipeline* de GStreamer; deja el último fotograma.
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.

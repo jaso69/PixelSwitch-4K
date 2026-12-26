@@ -12,6 +12,7 @@ use eframe::egui::{self, ColorImage};
 use pixelswitch_proto::{lock, Bus, Command, Device, Event, SoundDevice, State};
 
 use crate::files::Listing;
+use crate::surface;
 
 pub enum Net {
     State(Box<State>),
@@ -44,19 +45,24 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn start(addr: String, ctx: egui::Context) -> Link {
+    /// `ctx`: None, without pictures or levels: nobody looks. `surface`: the buttons, which
+    /// have to know the state too.
+    pub fn start(addr: String, ctx: Option<egui::Context>, surface: Sender<surface::In>) -> Link {
         let (tx, rx) = channel();
         let stream = Arc::new(Mutex::new(None));
         let password = Arc::new(Mutex::new(None));
         let (shared, known) = (stream.clone(), password.clone());
         std::thread::spawn(move || {
             loop {
-                let end = session(&addr, &shared, &known, &tx, &ctx).unwrap_or(End::Cut);
+                let end = session(&addr, &shared, &known, &tx, ctx.as_ref(), &surface).unwrap_or(End::Cut);
                 *shared.lock().unwrap() = None;
+                let _ = surface.send(surface::In::Gone);
                 if tx.send(Net::Gone).is_err() {
                     return;
                 }
-                ctx.request_repaint();
+                if let Some(c) = &ctx {
+                    c.request_repaint();
+                }
                 std::thread::sleep(Duration::from_millis(if matches!(end, End::Locked) { 0 } else { 1000 }));
                 while matches!(end, End::Locked) && known.lock().unwrap().is_none() {
                     std::thread::sleep(Duration::from_millis(100));
@@ -69,6 +75,16 @@ impl Link {
     /// Kept only while the program is open, to come in again if the connection is cut.
     pub fn open(&self, password: String) {
         *self.password.lock().unwrap() = Some(password);
+    }
+
+    /// To send from another thread.
+    pub fn order(&self) -> Box<dyn Fn(&Command) + Send> {
+        let stream = self.stream.clone();
+        Box::new(move |order| {
+            if let Some(s) = stream.lock().unwrap().as_mut() {
+                let _ = write(s, order);
+            }
+        })
     }
 
     pub fn send(&self, order: &Command) {
@@ -88,7 +104,7 @@ fn decode(jpeg: &str) -> Result<ColorImage, Box<dyn std::error::Error>> {
     Ok(ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], rgb.as_raw()))
 }
 
-fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, password: &Mutex<Option<String>>, tx: &Sender<Net>, ctx: &egui::Context) -> Result<End, Box<dyn std::error::Error>> {
+fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, password: &Mutex<Option<String>>, tx: &Sender<Net>, ctx: Option<&egui::Context>, surface: &Sender<surface::In>) -> Result<End, Box<dyn std::error::Error>> {
     let to = addr.to_socket_addrs()?.next().ok_or("dirección no válida")?;
     let stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
     stream.set_nodelay(true)?;
@@ -121,11 +137,14 @@ fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, password: &Mutex<Optio
             Event::State(s) => {
                 // The first: it is in.
                 if let Some(mut stream) = waiting.take() {
-                    write(&mut stream, &Command::View { bus: Some(Bus::Multiview) })?;
-                    write(&mut stream, &Command::Meters { on: true })?;
-                    write(&mut stream, &Command::Scan)?;
+                    if ctx.is_some() {
+                        write(&mut stream, &Command::View { bus: Some(Bus::Multiview) })?;
+                        write(&mut stream, &Command::Meters { on: true })?;
+                        write(&mut stream, &Command::Scan)?;
+                    }
                     *shared.lock().unwrap() = Some(stream);
                 }
+                let _ = surface.send(surface::In::State(s.clone()));
                 Net::State(s)
             }
             Event::Devices { devices, sound_inputs, sound_outputs } => Net::Devices(devices, sound_inputs, sound_outputs),
@@ -139,7 +158,9 @@ fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, password: &Mutex<Optio
             Event::Thumb { jpeg: None, .. } => continue,
         };
         tx.send(msg)?;
-        ctx.request_repaint();
+        if let Some(c) = ctx {
+            c.request_repaint();
+        }
     }
     Ok(End::Cut)
 }

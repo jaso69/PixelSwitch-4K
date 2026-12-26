@@ -1,0 +1,2 @@
+# Stream Deck: que lo pueda usar quien está sentado al equipo, sin ser administrador.
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"

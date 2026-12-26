@@ -60,6 +60,7 @@ install -Dm644 $top/LICENSE %{buildroot}/usr/share/licenses/pixelswitch/LICENSE
 %license /usr/share/licenses/pixelswitch/LICENSE
 %doc /usr/share/doc/pixelswitch
 /usr/bin/pixelswitch
+/usr/lib/udev/rules.d/60-pixelswitch.rules
 /usr/share/applications/pixelswitch.desktop
 /usr/share/icons/hicolor/scalable/apps/pixelswitch.svg
 /usr/share/metainfo/io.github.jaso69.pixelswitch.metainfo.xml

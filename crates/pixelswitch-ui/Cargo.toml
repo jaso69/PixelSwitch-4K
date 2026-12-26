@@ -10,6 +10,11 @@ name = "pixelswitch"
 path = "src/main.rs"
 
 [dependencies]
+ab_glyph = "0.2"
+elgato-streamdeck = "0.14"
+epaint_default_fonts = { version = "0.38.0", default-features = false }
+midir = "0.11"
+serde = { version = "1", features = ["derive"] }
 anyhow = "1"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
@@ -17,5 +22,5 @@ eframe = { version = "0.38.0", default-features = false, features = ["wayland", 
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 pixelswitch-motor = { path = "../pixelswitch-motor" }
 pixelswitch-proto = { path = "../pixelswitch-proto" }
-rustix = { version = "1", features = ["process", "termios"] }
+rustix = { version = "1", features = ["fs", "process", "termios"] }
 serde_json = "1"

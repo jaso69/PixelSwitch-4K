@@ -33,11 +33,11 @@ impl Meters {
 }
 
 /// Where a level goes on the scale, 0 to 1: more room where it matters.
-fn place(db: f32) -> f32 {
+pub fn place(db: f32) -> f32 {
     ((db - SILENCE_DB) / (GAIN_MAX_DB - SILENCE_DB)).clamp(0.0, 1.0).powf(1.6)
 }
 
-fn level_at(place: f32) -> f32 {
+pub fn level_at(place: f32) -> f32 {
     let db = SILENCE_DB + place.clamp(0.0, 1.0).powf(1.0 / 1.6) * (GAIN_MAX_DB - SILENCE_DB);
     (db * 2.0).round() / 2.0
 }

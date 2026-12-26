@@ -10,6 +10,7 @@ mod pip;
 mod remote;
 mod setup;
 mod sound;
+mod surface;
 mod take;
 mod theme;
 mod titles;
@@ -30,6 +31,7 @@ enum Page {
     Inputs,
     Sound,
     Outputs,
+    Surface,
     Take,
 }
 
@@ -38,6 +40,8 @@ pub struct App {
     addr: String,
     /// None: the mixer is another computer's.
     motor: Option<motor::Motor>,
+    pub surface: surface::Surface,
+    pub mandos: surface::page::Editor,
     /// The other computer asks for its password.
     login: Option<remote::Login>,
     /// Why it does not let anybody in.
@@ -98,6 +102,8 @@ enum Only {
         #[command(subcommand)]
         what: remote::Red,
     },
+    /// Solo los mandos (Stream Deck y MIDI) para la mesa de este equipo, sin interfaz
+    Mandos,
     /// Apaga la mesa de este equipo, aunque la interfaz esté cerrada
     Apagar,
 }
@@ -107,6 +113,7 @@ fn main() -> anyhow::Result<()> {
     match cli.only {
         Some(Only::Motor(args)) => pixelswitch_motor::run(args),
         Some(Only::Red { what }) => return remote::run(what),
+        Some(Only::Mandos) => return surface::alone(format!("127.0.0.1:{PORT}")),
         Some(Only::Apagar) => return motor::turn_off(),
         None => {}
     }
@@ -116,7 +123,7 @@ fn main() -> anyhow::Result<()> {
         Some(a) => (format!("{a}:{PORT}"), None),
     };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("PixelSwitch 4K").with_app_id("pixelswitch").with_inner_size([1280.0, 860.0]).with_min_inner_size([1100.0, 640.0]),
+        viewport: egui::ViewportBuilder::default().with_title("PixelSwitch 4K").with_app_id("pixelswitch").with_inner_size([1280.0, 860.0]).with_min_inner_size([1180.0, 640.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -124,8 +131,13 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let link = Link::start(addr.clone(), Some(cc.egui_ctx.clone()), tx.clone());
+            let ctx = cc.egui_ctx.clone();
             Ok(Box::new(App {
-                link: Link::start(addr.clone(), cc.egui_ctx.clone()),
+                surface: surface::start(tx, rx, link.order(), Box::new(move || ctx.request_repaint())),
+                mandos: Default::default(),
+                link,
                 addr,
                 motor,
                 login: None,
@@ -240,13 +252,14 @@ impl App {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("PiP y croma", Page::Pip), ("Rótulos", Page::Titles), ("Memorias", Page::Memories), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Grabar y emitir", Page::Take)] {
+            for (name, page) in [("Mesa", Page::Mixer), ("PiP y croma", Page::Pip), ("Rótulos", Page::Titles), ("Memorias", Page::Memories), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Mandos", Page::Surface), ("Grabar y emitir", Page::Take)] {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
                     self.page = page;
                     self.drafts = Default::default();
                     self.take = None;
                     self.pip.stop_picking();
                     self.password.clear();
+                    self.surface.status.lock().unwrap().learning = false;
                     if matches!(page, Page::Inputs | Page::Sound) {
                         self.send(Command::Scan);
                     }
@@ -532,6 +545,7 @@ impl eframe::App for App {
                 Page::Inputs => setup::inputs(self, ui),
                 Page::Sound => sound::page(self, ui),
                 Page::Outputs => setup::outputs(self, ui),
+                Page::Surface => surface::page::page(self, ui),
                 Page::Take => take::page(self, ui),
             }
         });
