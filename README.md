@@ -59,3 +59,8 @@ sus contraseñas: solo en redes de confianza.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.
 - `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto.
 - `mesa-hw`: copia de la detección de RPG-Wall (0.1.33). No hay ninguna dependencia de ese proyecto.
+
+## Licencia
+
+[GPL-3.0 o posterior](LICENSE). Incluye los dos ficheros de `mesa-hw` que vienen de RPG-Wall,
+publicados aquí por su autor con esta misma licencia; el resto de RPG-Wall no forma parte de este proyecto.

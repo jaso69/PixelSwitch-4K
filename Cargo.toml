@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
-license = "Proprietary"
+license = "GPL-3.0-or-later"
 
 # Pixels go through these crates: without optimising them a debug build cannot keep up.
 [profile.dev.package."*"]
