@@ -1,0 +1,86 @@
+struct Params { a: vec4<f32>, b: vec4<f32> };
+@group(0) @binding(0) var samp: sampler;
+@group(0) @binding(1) var tex_a: texture_2d<f32>;
+@group(0) @binding(2) var tex_b: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> params: Params;
+
+struct Full { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+
+@vertex fn full(@builtin(vertex_index) i: u32) -> Full {
+    let uv = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: Full;
+    o.pos = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+
+// An input to the mixer's own format.
+// a: mode (0 BGRx, 1 NV12), Y offset, Y scale, chroma scale; b: the matrix's
+// coefficients for R from V, G from U, G from V and B from U.
+@fragment fn convert(i: Full) -> @location(0) vec4<f32> {
+    let t = textureSampleLevel(tex_a, samp, i.uv, 0.0);
+    if (params.a.x < 0.5) {
+        return vec4<f32>(t.rgb, 1.0);
+    }
+    let c = textureSampleLevel(tex_b, samp, i.uv, 0.0);
+    let y = (t.r - params.a.y) * params.a.z;
+    let u = (c.r - 128.0 / 255.0) * params.a.w;
+    let v = (c.g - 128.0 / 255.0) * params.a.w;
+    let rgb = vec3<f32>(y + params.b.x * v, y + params.b.y * u + params.b.z * v, y + params.b.w * u);
+    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+// Program: from A to B. a: position, effect, fade to black, width / height.
+@fragment fn mixer(i: Full) -> @location(0) vec4<f32> {
+    let from_ = textureSampleLevel(tex_a, samp, i.uv, 0.0).rgb;
+    let to = textureSampleLevel(tex_b, samp, i.uv, 0.0).rgb;
+    let p = params.a.x;
+    let effect = i32(params.a.y + 0.5);
+    let soft = 0.01;
+    var rgb: vec3<f32>;
+    if (effect == 4) {
+        if (p < 0.5) { rgb = from_ * (1.0 - p * 2.0); } else { rgb = to * (p * 2.0 - 1.0); }
+    } else {
+        var m = p;
+        var d = -1.0;
+        if (effect == 1) { d = i.uv.x; }
+        if (effect == 2) { d = i.uv.y; }
+        if (effect == 3) {
+            let r = vec2<f32>((i.uv.x - 0.5) * params.a.w, i.uv.y - 0.5);
+            d = length(r) / length(vec2<f32>(0.5 * params.a.w, 0.5));
+        }
+        if (d >= 0.0) { m = clamp((p * (1.0 + soft) - d) / soft, 0.0, 1.0); }
+        rgb = mix(from_, to, m);
+    }
+    return vec4<f32>(rgb * (1.0 - params.a.z), 1.0);
+}
+
+struct In { @location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32> };
+struct Quad { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
+
+@vertex fn quad(i: In) -> Quad {
+    var o: Quad;
+    o.pos = vec4<f32>(i.pos, 0.0, 1.0);
+    o.uv = i.uv;
+    o.color = i.color;
+    return o;
+}
+
+// A picture at any size. Made much smaller, it is averaged so that thin lines do not
+// flicker in the multiview.
+@fragment fn paint(i: Quad) -> @location(0) vec4<f32> {
+    let dx = dpdx(i.uv);
+    let dy = dpdy(i.uv);
+    let size = vec2<f32>(textureDimensions(tex_a));
+    let shrink = max(abs(dx.x) * size.x, abs(dy.y) * size.y);
+    if (shrink < 1.5) {
+        return textureSampleLevel(tex_a, samp, i.uv, 0.0) * i.color;
+    }
+    var sum = vec4<f32>(0.0);
+    for (var x = 0; x < 3; x++) {
+        for (var y = 0; y < 3; y++) {
+            sum += textureSampleLevel(tex_a, samp, i.uv + dx * (f32(x) - 1.0) / 3.0 + dy * (f32(y) - 1.0) / 3.0, 0.0);
+        }
+    }
+    return sum / 9.0 * i.color;
+}

@@ -1,0 +1,11 @@
+[package]
+name = "mesa-hw"
+description = "Detección de capturadoras y salidas de vídeo"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+gstreamer = "0.25.4"
+serde = { version = "1", features = ["derive"] }

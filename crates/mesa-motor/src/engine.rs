@@ -1,0 +1,522 @@
+//! The engine's loop: at the mixer's own steady pace it takes what the inputs have,
+//! mixes it and leaves it for the outputs. Nothing here waits for anybody.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use mesa_proto::{Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, Signal, State, Stats, multiview};
+use tracing::{error, warn};
+
+use crate::control::{Client, Msg, line};
+use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target};
+use crate::input::{Input, lock};
+use crate::output::Stage;
+use crate::show::Show;
+
+/// Size and pace of the live picture for the interfaces.
+const VIEW: (u32, u32) = (960, 540);
+const VIEW_FPS: f64 = 15.0;
+/// Frames the GPU may have pending: with more, it cannot keep up.
+const PENDING: usize = 3;
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+
+const RED: [f32; 4] = [0.9, 0.1, 0.1, 1.0];
+const GREEN: [f32; 4] = [0.1, 0.75, 0.25, 1.0];
+const GREY: [f32; 4] = [0.22, 0.25, 0.3, 1.0];
+
+struct Slot {
+    input: Input,
+    picture: Picture,
+    lit: bool,
+}
+
+/// A live picture on its way back from the GPU.
+struct Shot {
+    target: Target,
+    buffer: wgpu::Buffer,
+    /// None: still on the GPU.
+    ready: Arc<Mutex<Option<bool>>>,
+    busy: bool,
+}
+
+type Label = (wgpu::BindGroup, u32, u32);
+
+pub struct Engine {
+    gpu: Arc<Gpu>,
+    stage: Arc<Stage>,
+    show: Show,
+    path: PathBuf,
+    saver: Sender<Show>,
+    /// Changed, and not saved yet.
+    dirty: Option<Instant>,
+    slots: Vec<Slot>,
+    program: Target,
+    multiview: Target,
+    black: Target,
+    mix: Mix,
+    labels: HashMap<String, Label>,
+    monitors: Vec<OutputState>,
+    clients: BTreeMap<u64, Client>,
+    /// To the thread that owns the windows.
+    outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>,
+    shots: HashMap<Bus, Shot>,
+    /// Compressed pictures come back through here.
+    pictures: (Sender<(Bus, Arc<str>)>, Receiver<(Bus, Arc<str>)>),
+    devices: (Sender<(u64, Vec<Device>)>, Receiver<(u64, Vec<Device>)>),
+    pending: Arc<AtomicUsize>,
+    stats: Stats,
+    times: Vec<Duration>,
+    made: u32,
+    second: Instant,
+    last_state: Option<State>,
+}
+
+impl Engine {
+    pub fn new(gpu: Arc<Gpu>, stage: Arc<Stage>, show: Show, path: PathBuf, outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>) -> Engine {
+        let (saver, to_save) = channel::<Show>();
+        let file = path.clone();
+        std::thread::spawn(move || {
+            while let Ok(show) = to_save.recv() {
+                if let Err(e) = show.save(&file) {
+                    error!("no se puede guardar {}: {e:#}", file.display());
+                }
+            }
+        });
+        let Format { width, height, .. } = show.format;
+        let slots = show.inputs.iter().map(|i| Slot { input: Input::start(i.source.clone(), show.format, None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
+        let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
+        Engine {
+            program: gpu.target(width, height),
+            multiview: gpu.target(width, height),
+            black: gpu.target(2, 2),
+            mix: Mix::new(&gpu),
+            gpu,
+            stage,
+            show,
+            path,
+            saver,
+            dirty: None,
+            slots,
+            labels: HashMap::new(),
+            monitors: Vec::new(),
+            clients: BTreeMap::new(),
+            outputs,
+            shots: HashMap::new(),
+            pictures: channel(),
+            devices: channel(),
+            pending: Arc::default(),
+            stats,
+            times: Vec::new(),
+            made: 0,
+            second: Instant::now(),
+            last_state: None,
+        }
+    }
+
+    pub fn run(mut self, rx: &Receiver<Msg>) {
+        (self.outputs)(self.show.outputs.clone());
+        let mut begun = Instant::now();
+        let mut frame = 0u64;
+        let mut format = self.show.format;
+        loop {
+            while let Ok(msg) = rx.try_recv() {
+                if matches!(msg, Msg::Quit) {
+                    if self.dirty.is_some() && let Err(e) = self.show.save(&self.path) {
+                        error!("no se puede guardar: {e:#}");
+                    }
+                    return;
+                }
+                self.message(msg);
+            }
+            if format != self.show.format {
+                format = self.show.format;
+                (begun, frame) = (Instant::now(), 0);
+            }
+            let started = Instant::now();
+            let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+            self.show.mixer.step((format.fps.1 as f64 / format.fps.0 as f64) as f32);
+            if self.pending.load(Ordering::Acquire) >= PENDING {
+                self.stats.lost += 1;
+            } else {
+                self.draw(frame);
+            }
+            self.times.push(started.elapsed());
+            self.report(frame);
+
+            // From the beginning and not from the last frame: errors do not add up.
+            frame += 1;
+            let due = begun + period(format, frame);
+            let now = Instant::now();
+            if due > now {
+                std::thread::sleep(due - now);
+            } else {
+                let late = ((now - due).as_secs_f64() * format.rate()) as u64;
+                frame += late;
+                self.stats.lost += late;
+            }
+        }
+    }
+
+    fn target(&self, bus: Bus) -> &Target {
+        match self.show.mixer.resolve(bus) {
+            Bus::Program => &self.program,
+            Bus::Multiview => &self.multiview,
+            Bus::Preview => &self.slots[self.show.mixer.preview - 1].picture.target,
+            Bus::Input(n) => self.slots.get(n.wrapping_sub(1)).map_or(&self.black, |s| &s.picture.target),
+            Bus::Black | Bus::Aux(_) => &self.black,
+        }
+    }
+
+    fn draw(&mut self, frame: u64) {
+        let gpu = self.gpu.clone();
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            let gone = !matches!(s.input.status().0, Signal::Ok);
+            if gone {
+                if std::mem::take(&mut s.lit) {
+                    s.picture.clear(&mut enc);
+                }
+            } else if let Some(f) = s.input.take_frame() {
+                match s.picture.put(&gpu, &mut enc, &f) {
+                    Ok(()) => s.lit = true,
+                    Err(e) => warn!("entrada {}: {e:#}", i + 1),
+                }
+            }
+        }
+        let m = &self.show.mixer;
+        let (from, to) = (m.program - 1, m.preview - 1);
+        self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
+        self.draw_multiview(&mut enc);
+        self.start_shots(&mut enc, frame);
+        gpu.queue.submit([enc.finish()]);
+        self.read_shots();
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        let pending = self.pending.clone();
+        gpu.queue.on_submitted_work_done(move || {
+            pending.fetch_sub(1, Ordering::AcqRel);
+        });
+        let shown = self.show.outputs.iter().map(|(monitor, bus)| (monitor.clone(), self.target(*bus).bind.clone())).collect();
+        self.stage.show(self.show.format.width as f64 / self.show.format.height as f64, shown);
+        self.made += 1;
+    }
+
+    fn draw_multiview(&mut self, enc: &mut wgpu::CommandEncoder) {
+        let (w, h) = (self.show.format.width as f32, self.show.format.height as f32);
+        let m = &self.show.mixer;
+        let in_air = |n: usize| n == m.program || (n == m.preview && m.position > 0.0);
+        let mut texts = Vec::new();
+        for (bus, _) in multiview() {
+            texts.push(match bus {
+                Bus::Program => format!("PROGRAMA{}", if m.ftb { " · A NEGRO" } else { "" }),
+                Bus::Preview => "PREVIO".into(),
+                Bus::Input(n) => {
+                    let signal = match self.slots[n - 1].input.status().0 {
+                        Signal::Lost => " · SIN SEÑAL",
+                        Signal::Connecting => " · CONECTANDO",
+                        Signal::Ok | Signal::Empty => "",
+                    };
+                    format!("{n}  {}{signal}", self.show.inputs[n - 1].name)
+                }
+                _ => String::new(),
+            });
+        }
+        // Names being typed leave old ones behind.
+        if self.labels.len() > 100 {
+            self.labels.clear();
+        }
+        let size = (h * 0.026).max(10.0);
+        for t in &texts {
+            if !self.labels.contains_key(t) {
+                let label = self.gpu.text(t, size);
+                self.labels.insert(t.clone(), label);
+            }
+        }
+        let mut quads = Vec::new();
+        let edge = (h / 270.0).max(2.0);
+        for ((bus, [x, y, tw, th]), text) in multiview().into_iter().zip(&texts) {
+            let color = match bus {
+                Bus::Program => RED,
+                Bus::Preview => GREEN,
+                Bus::Input(n) if in_air(n) => RED,
+                Bus::Input(n) if n == m.preview => GREEN,
+                _ => GREY,
+            };
+            let (ex, ey) = (edge / w, edge / h);
+            quads.push(Quad { rect: [x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey], color, picture: None });
+            let inner = [x + ex * 1.5, y + ey * 1.5, tw - ex * 3.0, th - ey * 3.0];
+            quads.push(Quad { rect: inner, color: [1.0; 4], picture: Some(&self.target(bus).bind) });
+            let (label, lw, lh) = &self.labels[text];
+            let (lw, lh) = ((*lw as f32 / w).min(inner[2] * 0.94), *lh as f32 / h);
+            let pad = size * 0.4 / w;
+            let (lx, ly) = (inner[0] + (inner[2] - lw) / 2.0, inner[1] + inner[3] - lh * 1.3);
+            quads.push(Quad { rect: [lx - pad, ly, lw + pad * 2.0, lh], color: [0.0, 0.0, 0.0, 0.65], picture: None });
+            quads.push(Quad { rect: [lx, ly, lw, lh], color: [1.0; 4], picture: Some(label) });
+        }
+        self.gpu.paint(enc, &self.multiview.view, FORMAT, None, &quads);
+    }
+
+    fn start_shots(&mut self, enc: &mut wgpu::CommandEncoder, frame: u64) {
+        let every = (self.show.format.rate() / VIEW_FPS).round().max(1.0) as u64;
+        if !frame.is_multiple_of(every) {
+            return;
+        }
+        let mut wanted: Vec<Bus> = self.clients.values().filter(|c| c.free()).filter_map(|c| c.view).collect();
+        wanted.sort_by_key(Bus::to_string);
+        wanted.dedup();
+        for bus in wanted {
+            let gpu = &self.gpu;
+            let shot = self.shots.entry(bus).or_insert_with(|| Shot {
+                target: gpu.target(VIEW.0, VIEW.1),
+                buffer: gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: (VIEW.0 * 4 * VIEW.1) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+                ready: Arc::default(),
+                busy: false,
+            });
+            if shot.busy {
+                continue;
+            }
+            shot.busy = true;
+            let (view, texture, buffer) = (shot.target.view.clone(), shot.target.texture.clone(), shot.buffer.clone());
+            let quad = Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(&self.target(bus).bind) };
+            self.gpu.paint(enc, &view, FORMAT, None, &[quad]);
+            // 960 × 4 bytes is already a multiple of 256, as the copy asks for.
+            enc.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(VIEW.0 * 4), rows_per_image: None } },
+                texture.size(),
+            );
+        }
+    }
+
+    /// Asks for the pictures just copied, and compresses the ones that have arrived.
+    fn read_shots(&mut self) {
+        let clients = &self.clients;
+        self.shots.retain(|bus, s| s.busy || clients.values().any(|c| c.view == Some(*bus)));
+        for (bus, shot) in &mut self.shots {
+            if !shot.busy {
+                continue;
+            }
+            if Arc::strong_count(&shot.ready) == 1 && lock(&shot.ready).is_none() {
+                let ready = shot.ready.clone();
+                shot.buffer.map_async(wgpu::MapMode::Read, .., move |r| *lock(&ready) = Some(r.is_ok()));
+                continue;
+            }
+            let Some(ok) = lock(&shot.ready).take() else { continue };
+            shot.busy = false;
+            if !ok {
+                continue;
+            }
+            let data = shot.buffer.get_mapped_range(..).map(|d| d.to_vec());
+            shot.buffer.unmap();
+            let Ok(data) = data else { continue };
+            let (tx, bus) = (self.pictures.0.clone(), *bus);
+            std::thread::spawn(move || {
+                let rgb: Vec<u8> = data.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+                let mut jpeg = Vec::new();
+                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75).encode(&rgb, VIEW.0, VIEW.1, image::ExtendedColorType::Rgb8).is_ok() {
+                    let _ = tx.send((bus, line(&Event::Picture { bus, jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg) })));
+                }
+            });
+        }
+    }
+
+    /// Tells the clients what changed, and saves it.
+    fn report(&mut self, frame: u64) {
+        let passed = self.second.elapsed();
+        if passed >= Duration::from_secs(1) {
+            let ms = |d: Duration| (d.as_secs_f64() * 10_000.0).round() / 10.0;
+            self.stats.fps = (self.made as f64 / passed.as_secs_f64() * 10.0).round() / 10.0;
+            self.stats.frame_ms = ms(self.times.iter().sum::<Duration>() / self.times.len().max(1) as u32);
+            self.stats.worst_ms = ms(self.times.iter().max().copied().unwrap_or_default());
+            self.times.clear();
+            self.made = 0;
+            self.second = Instant::now();
+        }
+        while let Ok((bus, text)) = self.pictures.1.try_recv() {
+            self.clients.retain(|_, c| c.view != Some(bus) || !c.free() || c.send(text.clone()));
+        }
+        while let Ok((id, devices)) = self.devices.1.try_recv() {
+            self.tell(id, &Event::Devices { devices });
+        }
+        if !self.clients.is_empty() && frame.is_multiple_of(2) {
+            let state = self.state();
+            if self.last_state.as_ref() != Some(&state) {
+                let text = line(&Event::State(Box::new(state.clone())));
+                self.clients.retain(|_, c| c.send(text.clone()));
+                self.last_state = Some(state);
+            }
+        }
+        if self.dirty.is_some_and(|d| d.elapsed() > SAVE_AFTER) {
+            self.dirty = None;
+            let _ = self.saver.send(self.show.clone());
+        }
+    }
+
+    fn state(&self) -> State {
+        let m = &self.show.mixer;
+        let mut outputs: Vec<OutputState> = self.monitors.iter().map(|o| OutputState { bus: self.show.outputs.get(&o.monitor).copied(), ..o.clone() }).collect();
+        // Assigned ones that are not connected now.
+        for (monitor, bus) in &self.show.outputs {
+            if !outputs.iter().any(|o| &o.monitor == monitor) {
+                outputs.push(OutputState { monitor: monitor.clone(), width: 0, height: 0, hz: 0.0, connected: false, bus: Some(*bus) });
+            }
+        }
+        State {
+            version: env!("CARGO_PKG_VERSION").into(),
+            format: self.show.format,
+            inputs: self
+                .slots
+                .iter()
+                .zip(&self.show.inputs)
+                .map(|(s, c)| {
+                    let (signal, info) = s.input.status();
+                    InputState { config: c.clone(), signal, info }
+                })
+                .collect(),
+            program: m.program,
+            preview: m.preview,
+            effect: m.effect,
+            ms: m.ms,
+            position: m.position,
+            running: m.running,
+            ftb: m.ftb,
+            ftb_level: m.ftb_level,
+            aux: m.aux.clone(),
+            outputs,
+            stats: self.stats.clone(),
+        }
+    }
+
+    fn tell(&mut self, id: u64, event: &Event) {
+        if self.clients.get(&id).is_some_and(|c| !c.tell(event)) {
+            self.clients.remove(&id);
+        }
+    }
+
+    fn message(&mut self, msg: Msg) {
+        match msg {
+            Msg::Join(id, client) => {
+                self.clients.insert(id, client);
+                let state = self.state();
+                self.tell(id, &Event::State(Box::new(state)));
+            }
+            Msg::Leave(id) => {
+                self.clients.remove(&id);
+            }
+            Msg::Monitors(m) => self.monitors = m,
+            Msg::Bad(id, message) => self.tell(id, &Event::Error { message }),
+            Msg::Order(id, order) => {
+                let before = self.show.clone();
+                if let Err(message) = self.order(id, order) {
+                    self.tell(id, &Event::Error { message });
+                }
+                // The position of the lever is not saved.
+                let kept = |s: &Show| Show { mixer: crate::mixer::Mixer { position: 0.0, running: false, ftb: false, ftb_level: 0.0, ..s.mixer.clone() }, ..s.clone() };
+                if kept(&before) != kept(&self.show) {
+                    self.dirty.get_or_insert_with(Instant::now);
+                }
+            }
+            Msg::Quit => {}
+        }
+    }
+
+    fn order(&mut self, id: u64, order: Command) -> Result<(), String> {
+        let m = &mut self.show.mixer;
+        match order {
+            Command::Cut => m.cut(),
+            Command::Auto => m.auto(),
+            Command::Program { input } => m.set_program(input)?,
+            Command::Preview { input } => m.set_preview(input)?,
+            Command::Transition { effect, ms } => {
+                m.effect = effect;
+                m.ms = ms.min(MAX_MS);
+            }
+            Command::Tbar { position } => m.tbar(position)?,
+            Command::Ftb => m.ftb = !m.ftb,
+            Command::Aux { aux, source } => m.set_aux(aux, source)?,
+            Command::SetInput { input, name, source } => {
+                if !(1..=INPUTS).contains(&input) {
+                    return Err(format!("no existe la entrada {input}"));
+                }
+                let (config, slot) = (&mut self.show.inputs[input - 1], &mut self.slots[input - 1]);
+                // Only the name changes: the picture is not interrupted.
+                if config.source != source {
+                    let idle = Input::idle();
+                    let before = std::mem::replace(&mut slot.input, idle);
+                    slot.input = Input::start(source.clone(), self.show.format, Some(before));
+                }
+                *config = InputConfig { name: name.chars().take(40).collect(), source };
+            }
+            Command::SetOutput { monitor, bus } => {
+                match bus {
+                    Some(b) => self.show.outputs.insert(monitor, b),
+                    None => self.show.outputs.remove(&monitor),
+                };
+                (self.outputs)(self.show.outputs.clone());
+            }
+            Command::SetFormat { format } => {
+                if !format.valid() {
+                    return Err("formato no válido".into());
+                }
+                if format != self.show.format {
+                    self.show.format = format;
+                    self.rebuild();
+                }
+            }
+            Command::Scan => {
+                let tx = self.devices.0.clone();
+                std::thread::spawn(move || {
+                    let found = mesa_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats })).collect();
+                    let _ = tx.send((id, found));
+                });
+            }
+            Command::View { bus } => {
+                if let Some(c) = self.clients.get_mut(&id) {
+                    c.view = bus;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Everything again for a new format.
+    fn rebuild(&mut self) {
+        let Format { width, height, .. } = self.show.format;
+        self.program = self.gpu.target(width, height);
+        self.multiview = self.gpu.target(width, height);
+        self.mix = Mix::new(&self.gpu);
+        self.labels.clear();
+        let before = std::mem::take(&mut self.slots);
+        self.slots = before
+            .into_iter()
+            .zip(&self.show.inputs)
+            .map(|(s, c)| Slot { input: Input::start(c.source.clone(), self.show.format, Some(s.input)), picture: Picture::new(&self.gpu, width, height), lit: false })
+            .collect();
+    }
+}
+
+/// When frame number `n` is due.
+fn period(format: Format, n: u64) -> Duration {
+    Duration::from_nanos((n as u128 * 1_000_000_000 * format.fps.1 as u128 / format.fps.0 as u128) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_pace() {
+        let ntsc = Format { fps: (60_000, 1001), ..Default::default() };
+        assert_eq!(period(ntsc, 60_000), Duration::from_secs(1001));
+        assert_eq!(period(Format::default(), 50 * 3600 * 24 * 365), Duration::from_secs(3600 * 24 * 365));
+    }
+}

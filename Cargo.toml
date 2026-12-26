@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "Proprietary"
+
+# Pixels go through these crates: without optimising them a debug build cannot keep up.
+[profile.dev.package."*"]
+opt-level = 3

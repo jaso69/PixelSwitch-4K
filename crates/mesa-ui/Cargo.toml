@@ -1,0 +1,17 @@
+[package]
+name = "mesa-ui"
+description = "La interfaz del operador de la mesa"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mesaui"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+eframe = { version = "0.38.0", default-features = false, features = ["wayland", "glow", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+mesa-proto = { path = "../mesa-proto" }
+serde_json = "1"

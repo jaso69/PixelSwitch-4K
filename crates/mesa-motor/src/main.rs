@@ -1,0 +1,208 @@
+//! `mesad`: the video mixer's engine. This thread owns the windows of the outputs; the
+//! mix goes in its own (`engine.rs`).
+
+mod control;
+mod engine;
+mod gpu;
+mod input;
+mod mixer;
+mod output;
+mod show;
+
+use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use clap::Parser;
+use mesa_proto::{Bus, OutputState, PORT};
+use tracing::{error, info, warn};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::monitor::MonitorHandle;
+use winit::window::{Fullscreen, Window, WindowId};
+
+use control::Msg;
+use engine::Engine;
+use gpu::Gpu;
+use output::{Output, Stage};
+
+/// How often monitors plugged in or out are looked for.
+const LOOK: Duration = Duration::from_secs(1);
+
+#[derive(Parser)]
+#[command(name = "mesad", version, about = "Motor de la mesa de vídeo")]
+struct Args {
+    /// Fichero de configuración (por defecto, ~/.config/mesa-video/mesa.json)
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Dirección y puerto de control. Fuera de este equipo no pide contraseña
+    #[arg(long, default_value_t = SocketAddr::from(([127, 0, 0, 1], PORT)))]
+    escuchar: SocketAddr,
+    /// GPU que mezcla (parte de su nombre); por defecto, la más potente
+    #[arg(long)]
+    gpu: Option<String>,
+    /// Sin salidas a monitores
+    #[arg(long)]
+    sin_salidas: bool,
+    /// Enseña además una señal en una ventana, para pruebas: program, multiview, aux1…
+    #[arg(long)]
+    ventana: Vec<Bus>,
+}
+
+/// Name of the test windows among the outputs.
+fn window_name(bus: Bus) -> String {
+    format!("{}{bus}", show::TEST_WINDOW)
+}
+
+struct App {
+    instance: wgpu::Instance,
+    gpu: Arc<Gpu>,
+    stage: Arc<Stage>,
+    engine: Sender<Msg>,
+    /// What each output should show; its presence is what matters here.
+    wanted: BTreeMap<String, Bus>,
+    windows: HashMap<String, Output>,
+    monitors: Vec<OutputState>,
+    look: Instant,
+    test: Vec<Bus>,
+}
+
+impl App {
+    fn monitors(event_loop: &ActiveEventLoop) -> Vec<(OutputState, MonitorHandle)> {
+        let mut all: Vec<_> = event_loop
+            .available_monitors()
+            .enumerate()
+            .map(|(i, m)| {
+                let size = m.size();
+                let hz = m.refresh_rate_millihertz().unwrap_or(0) as f64 / 1000.0;
+                (OutputState { monitor: m.name().unwrap_or_else(|| format!("monitor {}", i + 1)), width: size.width, height: size.height, hz, connected: true, bus: None }, m)
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.monitor.cmp(&b.0.monitor));
+        all
+    }
+
+    /// A window for each output with a monitor, and none for the rest.
+    fn arrange(&mut self, event_loop: &ActiveEventLoop) {
+        let found = App::monitors(event_loop);
+        let states: Vec<_> = found.iter().map(|m| m.0.clone()).collect();
+        if states != self.monitors {
+            for m in &states {
+                info!("monitor {}: {}x{} a {} Hz", m.monitor, m.width, m.height, m.hz);
+            }
+            self.monitors = states.clone();
+            let _ = self.engine.send(Msg::Monitors(states));
+        }
+        let test: Vec<String> = self.test.iter().map(|b| window_name(*b)).collect();
+        let wanted = &self.wanted;
+        self.windows.retain(|name, _| test.contains(name) || (wanted.contains_key(name) && found.iter().any(|m| &m.0.monitor == name)));
+        for (state, monitor) in found {
+            if self.wanted.contains_key(&state.monitor) && !self.windows.contains_key(&state.monitor) {
+                let attrs = Window::default_attributes().with_title(format!("Mesa · {}", state.monitor)).with_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+                self.open(event_loop, attrs, state.monitor, false);
+            }
+        }
+        for name in test {
+            if !self.windows.contains_key(&name) {
+                let attrs = Window::default_attributes().with_title(format!("Mesa · {name}")).with_inner_size(winit::dpi::LogicalSize::new(960, 540));
+                self.open(event_loop, attrs, name, true);
+            }
+        }
+    }
+
+    fn open(&mut self, event_loop: &ActiveEventLoop, attrs: winit::window::WindowAttributes, name: String, cursor: bool) {
+        let opened = event_loop.create_window(attrs).context("no se puede abrir la ventana").and_then(|w| {
+            w.set_cursor_visible(cursor);
+            Output::start(&self.instance, self.gpu.clone(), self.stage.clone(), Arc::new(w), name.clone())
+        });
+        match opened {
+            Ok(o) => {
+                self.windows.insert(name, o);
+            }
+            Err(e) => error!("salida {name}: {e:#}"),
+        }
+    }
+}
+
+impl ApplicationHandler<BTreeMap<String, Bus>> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.arrange(event_loop);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, wanted: BTreeMap<String, Bus>) {
+        self.wanted = wanted;
+        self.arrange(event_loop);
+    }
+
+    fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::Resized(size) => {
+                if let Some(o) = self.windows.values().find(|o| o.window.id() == id) {
+                    o.resized(size.width, size.height);
+                }
+            }
+            // An output on air is only closed from the interface; a test window, by hand.
+            WindowEvent::CloseRequested => {
+                if let Some(name) = self.windows.iter().find(|(_, o)| o.window.id() == id).map(|(n, _)| n.clone()) {
+                    let test = self.test.len();
+                    self.test.retain(|b| window_name(*b) != name);
+                    if self.test.len() != test {
+                        self.windows.remove(&name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.look.elapsed() >= LOOK {
+            self.look = Instant::now();
+            self.arrange(event_loop);
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.look + LOOK));
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu_hal=error,wgpu_core=warn,naga=warn".into())).init();
+    let args = Args::parse();
+    gstreamer::init()?;
+    let path = args.config.map_or_else(show::default_path, Ok)?;
+    let mut show = show::Show::load(&path)?;
+    let (tx, rx) = channel();
+    control::listen(args.escuchar, tx.clone())?;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let gpu = Arc::new(Gpu::new(&instance, args.gpu.as_deref())?);
+    let stage = Arc::new(Stage::default());
+
+    let event_loop = if args.sin_salidas {
+        None
+    } else {
+        EventLoop::<BTreeMap<String, Bus>>::with_user_event().build().inspect_err(|e| warn!("sin escritorio Wayland no hay salidas a monitores: {e}")).ok()
+    };
+    let Some(event_loop) = event_loop else {
+        Engine::new(gpu, stage, show, path, Box::new(|_| {})).run(&rx);
+        return Ok(());
+    };
+    for bus in &args.ventana {
+        show.outputs.insert(window_name(*bus), *bus);
+    }
+    let proxy = event_loop.create_proxy();
+    let engine = {
+        let (gpu, stage) = (gpu.clone(), stage.clone());
+        std::thread::spawn(move || {
+            Engine::new(gpu, stage, show, path, Box::new(move |o| drop(proxy.send_event(o)))).run(&rx);
+        })
+    };
+    let mut app = App { instance, gpu, stage, engine: tx.clone(), wanted: BTreeMap::new(), windows: HashMap::new(), monitors: Vec::new(), look: Instant::now(), test: args.ventana };
+    event_loop.run_app(&mut app)?;
+    let _ = tx.send(Msg::Quit);
+    let _ = engine.join();
+    Ok(())
+}

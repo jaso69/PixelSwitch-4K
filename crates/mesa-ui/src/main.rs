@@ -1,0 +1,311 @@
+//! `mesaui`: the operator's interface. It keeps nothing of its own: it paints what the
+//! engine says, so there may be several at once.
+
+mod net;
+mod setup;
+mod theme;
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
+use mesa_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, State, multiview};
+use net::{Link, Net};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Mixer,
+    Inputs,
+    Outputs,
+}
+
+pub struct App {
+    link: Link,
+    addr: String,
+    pub state: Option<State>,
+    picture: Option<TextureHandle>,
+    pub devices: Vec<Device>,
+    message: Option<(String, Instant)>,
+    page: Page,
+    /// The lever goes back and forth, as a real one: which end is the start now.
+    lever_up: bool,
+    /// Where the hand has it (None: not held).
+    lever: Option<f32>,
+    /// It got to the end: nothing more until it is let go.
+    lever_done: bool,
+    pub drafts: setup::Drafts,
+}
+
+fn main() -> eframe::Result {
+    let mut args = std::env::args().skip(1);
+    let addr = match args.next() {
+        None => format!("127.0.0.1:{PORT}"),
+        Some(a) if a.starts_with('-') => {
+            println!("Uso: mesaui [EQUIPO[:PUERTO]]   (por defecto, la mesa de este equipo)");
+            return Ok(());
+        }
+        Some(a) if a.contains(':') => a,
+        Some(a) => format!("{a}:{PORT}"),
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title("Mesa de vídeo").with_app_id("mesa-video").with_inner_size([1280.0, 860.0]).with_min_inner_size([900.0, 600.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "mesa-video",
+        options,
+        Box::new(|cc| {
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::new(App {
+                link: Link::start(addr.clone(), cc.egui_ctx.clone()),
+                addr,
+                state: None,
+                picture: None,
+                devices: Vec::new(),
+                message: None,
+                page: Page::Mixer,
+                lever_up: false,
+                lever: None,
+                lever_done: false,
+                drafts: Default::default(),
+            }))
+        }),
+    )
+}
+
+/// A lit key, as on a mixer's panel.
+fn key(ui: &mut Ui, size: Vec2, top: &str, bottom: &str, lit: Option<Color32>) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let edge = if response.hovered() { theme::ACCENT } else { theme::LINE };
+    let fill = lit.unwrap_or(theme::KEY);
+    let painter = ui.painter_at(rect);
+    painter.rect(rect, 6.0, if response.is_pointer_button_down_on() { fill.gamma_multiply(0.7) } else { fill }, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let ink = if lit.is_some() { Color32::WHITE } else { theme::TEXT };
+    if bottom.is_empty() {
+        painter.text(rect.center(), Align2::CENTER_CENTER, top, FontId::proportional(17.0), ink);
+    } else {
+        painter.text(rect.center() - Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, top, FontId::proportional(18.0), ink);
+        let mut name = bottom.to_string();
+        let font = FontId::proportional(11.0);
+        // Cut to fit.
+        while !name.is_empty() && painter.layout_no_wrap(name.clone(), font.clone(), ink).size().x > size.x - 8.0 {
+            name.pop();
+        }
+        painter.text(rect.center() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, name, font, ink);
+    }
+    response
+}
+
+impl App {
+    pub fn send(&self, order: Command) {
+        self.link.send(&order);
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(msg) = self.link.rx.try_recv() {
+            match msg {
+                Net::State(s) => self.state = Some(*s),
+                Net::Devices(d) => self.devices = d,
+                Net::Error(e) => self.message = Some((e, Instant::now())),
+                Net::Gone => {
+                    self.state = None;
+                    self.lever = None;
+                }
+                Net::Picture(p) => match &mut self.picture {
+                    Some(t) => t.set(p, TextureOptions::LINEAR),
+                    None => self.picture = Some(ctx.load_texture("multiview", p, TextureOptions::LINEAR)),
+                },
+            }
+        }
+        if self.message.as_ref().is_some_and(|m| m.1.elapsed() > Duration::from_secs(5)) {
+            self.message = None;
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            for (name, page) in [("Mesa", Page::Mixer), ("Entradas", Page::Inputs), ("Salidas y formato", Page::Outputs)] {
+                if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
+                    self.page = page;
+                    self.drafts = Default::default();
+                    if page == Page::Inputs {
+                        self.send(Command::Scan);
+                    }
+                }
+            }
+            ui.separator();
+            if let Some((m, _)) = &self.message {
+                ui.colored_label(theme::WARN, m);
+            }
+            let Some(s) = &self.state else { return };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let slow = s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0;
+                ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost))
+                    .on_hover_text(format!("{}\n{} ms por fotograma, {} el peor", s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
+            });
+        });
+    }
+
+    /// Keys 1 to 8, preview; with Shift, program; space, CUT; Enter, AUTO.
+    fn shortcuts(&self, ctx: &egui::Context) {
+        if self.page != Page::Mixer || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        const KEYS: [Key; INPUTS] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
+        let events = ctx.input(|i| i.events.clone());
+        for e in events {
+            // By the key's place too: with Shift the character is another one.
+            let egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } = e else { continue };
+            if modifiers.ctrl || modifiers.alt {
+                continue;
+            }
+            let number = KEYS.iter().position(|k| *k == key || Some(*k) == physical_key);
+            match (number, key) {
+                (Some(i), _) if modifiers.shift => self.send(Command::Program { input: i + 1 }),
+                (Some(i), _) => self.send(Command::Preview { input: i + 1 }),
+                (None, Key::Space) => self.send(Command::Cut),
+                (None, Key::Enter) => self.send(Command::Auto),
+                _ => {}
+            }
+        }
+    }
+
+    fn mixer(&mut self, ui: &mut Ui) {
+        let Some(s) = self.state.clone() else { return };
+        const KEYS: f32 = 262.0;
+        let room = ui.available_size();
+        let aspect = s.format.width as f32 / s.format.height as f32;
+        let height = (room.y - KEYS).max(150.0).min(room.x / aspect);
+        ui.vertical_centered(|ui| {
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(height * aspect, height), Sense::click());
+            if let Some(t) = &self.picture {
+                ui.painter().image(t.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+            if response.clicked() && let Some(p) = response.interact_pointer_pos() {
+                let at = (p - rect.min) / rect.size();
+                for (bus, [x, y, w, h]) in multiview() {
+                    if let Bus::Input(input) = bus && at.x >= x && at.x < x + w && at.y >= y && at.y < y + h {
+                        self.send(Command::Preview { input });
+                    }
+                }
+            }
+        });
+        ui.horizontal_top(|ui| {
+            let side = 330.0;
+            let width = ((ui.available_width() - side - 90.0) / INPUTS as f32 - 8.0).clamp(48.0, 110.0);
+            ui.vertical(|ui| {
+                for (name, color, on) in [("PGM", theme::RED, s.program), ("PVW", theme::GREEN, s.preview)] {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([56.0, 58.0], egui::Label::new(RichText::new(name).strong().color(theme::MUTED)));
+                        for (i, input) in s.inputs.iter().enumerate() {
+                            let n = i + 1;
+                            // Both are on air in the middle of a transition.
+                            let lit = if n == on { Some(if s.position > 0.0 { theme::RED } else { color }) } else { None };
+                            let name = if input.signal == Signal::Lost { "SIN SEÑAL" } else { &input.config.name };
+                            if key(ui, Vec2::new(width, 58.0), &n.to_string(), if name.is_empty() { "—" } else { name }, lit).clicked() {
+                                self.send(if color == theme::RED { Command::Program { input: n } } else { Command::Preview { input: n } });
+                            }
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_sized([56.0, 32.0], egui::Label::new(RichText::new("AUX").strong().color(theme::MUTED)));
+                    for (i, now) in s.aux.iter().enumerate() {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(format!("AUX {}", i + 1)).small().color(theme::MUTED));
+                            if let Some(source) = setup::bus_combo(ui, ("aux", i), *now, &s, false) {
+                                self.send(Command::Aux { aux: i + 1, source });
+                            }
+                        });
+                    }
+                });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                self.tbar(ui, &s);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| self.transition(ui, &s));
+            });
+        });
+    }
+
+    fn transition(&mut self, ui: &mut Ui, s: &State) {
+        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+        egui::Grid::new("efectos").spacing([6.0, 6.0]).show(ui, |ui| {
+            for (i, e) in Effect::ALL.into_iter().enumerate() {
+                if ui.add_sized([112.0, 28.0], egui::Button::selectable(s.effect == e, e.label())).clicked() {
+                    self.send(Command::Transition { effect: e, ms: s.ms });
+                }
+                if i % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+            let mut seconds = s.ms as f32 / 1000.0;
+            if ui.add_sized([112.0, 28.0], egui::DragValue::new(&mut seconds).speed(0.02).range(0.0..=10.0).fixed_decimals(1).suffix(" s")).on_hover_text("Duración de AUTO").changed() {
+                self.send(Command::Transition { effect: s.effect, ms: (seconds * 1000.0).round() as u32 });
+            }
+        });
+        ui.horizontal(|ui| {
+            if key(ui, Vec2::new(112.0, 56.0), "CUT", "", None).clicked() {
+                self.send(Command::Cut);
+            }
+            if key(ui, Vec2::new(112.0, 56.0), "AUTO", "", s.running.then_some(theme::RED)).clicked() {
+                self.send(Command::Auto);
+            }
+        });
+        let lit = (s.ftb || s.ftb_level > 0.0).then_some(theme::RED);
+        if key(ui, Vec2::new(230.0, 38.0), if s.ftb { "A NEGRO (pulsa para volver)" } else { "FUNDIDO A NEGRO" }, "", lit).clicked() {
+            self.send(Command::Ftb);
+        }
+    }
+
+    fn tbar(&mut self, ui: &mut Ui, s: &State) {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(62.0, 216.0), Sense::click_and_drag());
+        let (top, bottom) = (rect.top() + 16.0, rect.bottom() - 16.0);
+        if response.dragged() && !self.lever_done && let Some(p) = response.interact_pointer_pos() {
+            let place = ((bottom - p.y) / (bottom - top)).clamp(0.0, 1.0);
+            let position = if self.lever_up { 1.0 - place } else { place };
+            if self.lever != Some(position) {
+                self.lever = Some(position);
+                self.send(Command::Tbar { position });
+            }
+            if position >= 0.999 {
+                // Program and preview have swapped: this end is now the start.
+                self.lever_up = !self.lever_up;
+                self.lever_done = true;
+                self.lever = Some(0.0);
+            }
+        }
+        if response.drag_stopped() || !response.is_pointer_button_down_on() {
+            self.lever = None;
+            self.lever_done = false;
+        }
+        let position = self.lever.unwrap_or(s.position);
+        let place = if self.lever_up { 1.0 - position } else { position };
+        let y = bottom - place * (bottom - top);
+        let painter = ui.painter_at(rect);
+        painter.rect(rect, 8.0, theme::CARD, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+        painter.line_segment([Pos2::new(rect.center().x, top), Pos2::new(rect.center().x, bottom)], Stroke::new(6.0, theme::BG));
+        let handle = Rect::from_center_size(Pos2::new(rect.center().x, y), Vec2::new(50.0, 22.0));
+        painter.rect(handle, 5.0, if position > 0.0 { theme::RED } else { theme::MUTED }, Stroke::new(1.0, theme::TEXT), StrokeKind::Inside);
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll(&ctx);
+        self.shortcuts(&ctx);
+        ctx.request_repaint_after(Duration::from_millis(500));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(12.0)).show(ui, |ui| {
+            self.header(ui);
+            if self.state.is_none() {
+                ui.centered_and_justified(|ui| ui.label(RichText::new(format!("Esperando al motor en {}…\n\nSe arranca con «mesad»", self.addr)).size(20.0).color(theme::WARN)));
+                return;
+            }
+            match self.page {
+                Page::Mixer => self.mixer(ui),
+                Page::Inputs => setup::inputs(self, ui),
+                Page::Outputs => setup::outputs(self, ui),
+            }
+        });
+    }
+}
