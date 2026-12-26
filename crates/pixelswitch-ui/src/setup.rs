@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use eframe::egui::{self, ComboBox, RichText, TextEdit, Ui};
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::{self, ComboBox, Response, RichText, TextEdit, Ui, ViewportCommand};
 use pixelswitch_proto::{AUXES, Bus, Command, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
 
 use crate::{App, theme};
@@ -75,10 +76,47 @@ fn blank(index: usize, app: &App) -> Kind {
     }
 }
 
+/// Without the spaces and line ends that come along when an address is pasted.
+fn tidy(mut k: Kind) -> Kind {
+    if let Kind::Video { path: text } | Kind::Image { path: text } | Kind::Stream { uri: text } = &mut k {
+        *text = text.trim().into();
+    }
+    k
+}
+
+fn copy_item(ui: &mut Ui, text: &str) {
+    if ui.add_enabled(!text.is_empty(), egui::Button::new("Copiar")).clicked() {
+        ui.ctx().copy_text(text.into());
+        ui.close();
+    }
+}
+
+/// A text box with a menu on the right button, for whoever does not use the keyboard.
+fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, limit: usize) -> Response {
+    let response = ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(width).char_limit(limit));
+    response.context_menu(|ui| {
+        copy_item(ui, text);
+        if ui.button("Pegar").on_hover_text("Sustituye lo que hay").clicked() {
+            // All of it selected, so that what comes takes its place.
+            let mut state = TextEdit::load_state(ui.ctx(), response.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+            state.store(ui.ctx(), response.id);
+            response.request_focus();
+            ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
+            ui.close();
+        }
+        if ui.add_enabled(!text.is_empty(), egui::Button::new("Borrar")).clicked() {
+            text.clear();
+            ui.close();
+        }
+    });
+    response
+}
+
 fn complete(k: &Kind) -> bool {
     match k {
         Kind::Capture { device } => !device.is_empty(),
-        Kind::Video { path } | Kind::Image { path } => path.starts_with('/'),
+        Kind::Video { path } | Kind::Image { path } => path.trim().starts_with('/'),
         Kind::Stream { uri } => uri.contains("://"),
         _ => true,
     }
@@ -104,7 +142,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
             egui::Frame::new().fill(theme::CARD).corner_radius(8).inner_margin(10).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_sized([24.0, 30.0], egui::Label::new(RichText::new((i + 1).to_string()).size(20.0).strong()));
-                    ui.add(TextEdit::singleline(&mut draft.name).hint_text("Nombre").desired_width(130.0).char_limit(40));
+                    field(ui, &mut draft.name, "Nombre", 130.0, 40);
                     let mut kind = index(&draft.source);
                     ComboBox::from_id_salt(("tipo", i)).width(150.0).selected_text(KINDS[kind]).show_ui(ui, |ui| {
                         for (n, name) in KINDS.iter().enumerate() {
@@ -124,10 +162,10 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                             });
                         }
                         Kind::Video { path } | Kind::Image { path } => {
-                            ui.add(TextEdit::singleline(path).hint_text("/ruta/completa/fichero").desired_width(300.0));
+                            field(ui, path, "/ruta/completa/fichero", 300.0, 4096);
                         }
                         Kind::Stream { uri } => {
-                            ui.add(TextEdit::singleline(uri).hint_text("rtsp://equipo/canal").desired_width(300.0));
+                            field(ui, uri, "rtsp://equipo/canal", 300.0, 4096);
                         }
                         Kind::Color { rgb } => {
                             ui.color_edit_button_srgb(rgb);
@@ -136,6 +174,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                     }
                     if draft != state.config {
                         if ui.add_enabled(complete(&draft.source), egui::Button::new("Aplicar").fill(theme::BLUE)).clicked() {
+                            draft.source = tidy(draft.source.clone());
                             app.send(Command::SetInput { input: i + 1, name: draft.name.clone(), source: draft.source.clone() });
                         }
                         if ui.button("Deshacer").clicked() {
@@ -148,7 +187,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                         Signal::Ok => (theme::GREEN.gamma_multiply(1.5), state.info.clone()),
                         Signal::Lost => (theme::ERROR, state.info.clone()),
                     };
-                    ui.add(egui::Label::new(RichText::new(&text).color(color)).truncate()).on_hover_text(&text);
+                    ui.add(egui::Label::new(RichText::new(&text).color(color)).truncate()).on_hover_text(&text).context_menu(|ui| copy_item(ui, &text));
                 });
             });
             if draft == state.config {

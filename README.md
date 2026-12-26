@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.1.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.1.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.1.1_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.1.1-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -43,6 +43,7 @@ El registro del motor queda en `~/.local/state/pixelswitch/motor.log`.
 
 **Teclas:** `1`–`8` previo, `Mayús`+`1`–`8` programa, `Espacio` CUT, `Intro` AUTO.
 Un clic en una entrada del multiview la pone en previo.
+En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pegar.
 
 ## Qué hace (fase 1)
 
