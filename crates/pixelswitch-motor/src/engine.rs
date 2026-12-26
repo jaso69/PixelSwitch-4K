@@ -10,18 +10,19 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, Signal, State, Stats, Title, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, RemoteState, Signal, State, Stats, Title, multiview};
+use pixelswitch_proto::lock::Lock;
 use tracing::{error, warn};
 
 use crate::caption::{self, Drawer, Want};
-use crate::control::{Client, Msg, line};
+use crate::control::{self, Client, Control, Msg, line};
 use crate::files::{self, Thumbs};
 use crate::film::Film;
 use crate::gpu::{FORMAT, Gpu, Mix, Picture, Quad, Target, WHOLE};
 use crate::input::{Input, lock};
 use crate::ndi::{Outgoing, Finder};
 use crate::output::Stage;
-use crate::show::{self, Memory, Show};
+use crate::show::{self, Memory, Remote, Show};
 use crate::mixer::Layer;
 use crate::sound::{Sound, howls, on_air};
 use crate::take::{self, Take, Where};
@@ -108,6 +109,8 @@ pub struct Engine {
     thumbs: Thumbs,
     monitors: Vec<OutputState>,
     clients: BTreeMap<u64, Client>,
+    control: Control,
+    address: Option<String>,
     /// To the thread that owns the windows.
     outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>,
     shots: HashMap<Bus, Shot>,
@@ -141,7 +144,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(gpu: Arc<Gpu>, stage: Arc<Stage>, show: Show, path: PathBuf, outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>) -> Engine {
+    pub fn new(gpu: Arc<Gpu>, stage: Arc<Stage>, show: Show, path: PathBuf, control: Control, outputs: Box<dyn Fn(BTreeMap<String, Bus>) + Send>) -> Engine {
         let (saver, to_save) = channel::<Show>();
         let file = path;
         let saving = std::thread::spawn(move || {
@@ -188,6 +191,8 @@ impl Engine {
             labels: HashMap::new(),
             monitors: Vec::new(),
             clients: BTreeMap::new(),
+            control,
+            address: control::address(),
             outputs,
             shots: HashMap::new(),
             finder,
@@ -235,7 +240,7 @@ impl Engine {
             while let Ok(msg) = rx.try_recv() {
                 let quit = match &msg {
                     Msg::Quit => true,
-                    Msg::Order(id, Command::Quit) => self.clients.get(id).is_some_and(|c| c.local),
+                    Msg::Order(id, Command::Quit) => self.clients.get(id).is_some_and(Client::local),
                     _ => false,
                 };
                 if !quit {
@@ -626,6 +631,7 @@ impl Engine {
             self.made = 0;
             self.second = Instant::now();
             self.room = take::room(&self.record_dir()).unwrap_or_default();
+            self.address = control::address();
             self.sources = self.finder.as_ref().map(Finder::sources).unwrap_or_default();
         }
         // What is over leaves its last state to be seen, but no longer needs the picture.
@@ -703,6 +709,13 @@ impl Engine {
                     program: k.inputs.get(k.mixer.program - 1).map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Entrada {}", k.mixer.program)),
                 })
                 .collect(),
+            remote: RemoteState {
+                open: self.control.open(),
+                fixed: self.control.fixed(),
+                password: self.show.remote.lock.is_some(),
+                address: self.address.clone(),
+                clients: self.clients.values().filter(|c| !c.local()).count(),
+            },
             outputs,
             ndi: self.finder.is_some().then(|| self.sources.clone()),
             ndi_outputs: self.show.ndi.clone(),
@@ -728,6 +741,8 @@ impl Engine {
 
     fn message(&mut self, msg: Msg) {
         match msg {
+            // Changed while it was coming in.
+            Msg::Join(_, client) if !client.local() && client.pass != self.show.remote.lock => {}
             Msg::Join(id, client) => {
                 self.clients.insert(id, client);
                 let state = self.state();
@@ -744,6 +759,11 @@ impl Engine {
                 }
                 // Nothing left to see and nobody at the controls: it would go on unnoticed.
                 self.over = self.clients.is_empty() && self.show.outputs.is_empty() && self.show.ndi.is_empty() && self.film.is_none();
+            }
+            Msg::Remote(id, open, lock) => {
+                if let Err(message) = self.set_remote(id, open, lock) {
+                    self.tell(id, &Event::Error { message });
+                }
             }
             Msg::Bad(id, message) => self.tell(id, &Event::Error { message }),
             Msg::Order(id, order) => {
@@ -950,12 +970,33 @@ impl Engine {
                 });
             }
             Command::Thumb { path } => self.thumbs.ask(id, path),
+            // It is only heard from those who have not come in.
+            Command::Login { .. } | Command::SetRemote { .. } => {}
             Command::Quit => return Err("el motor solo se apaga desde su propio equipo".into()),
             Command::View { bus } => {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.view = bus;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn set_remote(&mut self, id: u64, open: bool, lock: Option<Lock>) -> Result<(), String> {
+        if !self.clients.get(&id).is_some_and(Client::local) {
+            return Err("el control por red solo se cambia desde el propio equipo de la mesa".into());
+        }
+        let new = Remote { open, lock: lock.or_else(|| self.show.remote.lock.clone()) };
+        if open && new.lock.is_none() {
+            return Err("para abrir el control a la red hace falta una contraseña".into());
+        }
+        self.control.set(&new)?;
+        // With the password before this one, or with the door closed, nobody stays.
+        let stay = self.control.open().then(|| new.lock.clone()).flatten();
+        self.clients.retain(|_, c| c.local() || c.pass == stay);
+        if new != self.show.remote {
+            self.show.remote = new;
+            self.dirty.get_or_insert_with(Instant::now);
         }
         Ok(())
     }

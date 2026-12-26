@@ -8,7 +8,7 @@ use eframe::egui::{self, ComboBox, Response, RichText, TextEdit, Ui, ViewportCom
 use pixelswitch_proto::{AUXES, Bus, Command, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
 
 use crate::files::{self, Purpose};
-use crate::{App, theme};
+use crate::{App, remote, theme};
 
 /// Inputs being changed, until «Aplicar»: a half-written address is not to be opened.
 #[derive(Default)]
@@ -270,6 +270,14 @@ const RATES: [((u32, u32), &str); 7] =
 
 pub fn outputs(app: &mut App, ui: &mut Ui) {
     let Some(s) = app.state.clone() else { return };
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        screens(app, ui, &s);
+        ui.add_space(16.0);
+        remote::settings(app, ui, &s.remote);
+    });
+}
+
+fn screens(app: &mut App, ui: &mut Ui, s: &State) {
     ui.heading("Salidas");
     ui.label(RichText::new("El monitor elegido se llena entero con esa señal. «Libre» lo deja para el escritorio.").small().color(theme::MUTED));
     if s.outputs.is_empty() {
@@ -280,10 +288,10 @@ pub fn outputs(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.add_sized([160.0, 30.0], egui::Label::new(RichText::new(&o.monitor).size(17.0).strong()));
                 let mut chosen = o.bus;
-                ComboBox::from_id_salt(("salida", &o.monitor)).width(170.0).selected_text(o.bus.map_or("Libre".into(), |b| bus_name(b, &s))).show_ui(ui, |ui| {
+                ComboBox::from_id_salt(("salida", &o.monitor)).width(170.0).selected_text(o.bus.map_or("Libre".into(), |b| bus_name(b, s))).show_ui(ui, |ui| {
                     ui.selectable_value(&mut chosen, None, "Libre");
                     for b in buses(true) {
-                        ui.selectable_value(&mut chosen, Some(b), bus_name(b, &s));
+                        ui.selectable_value(&mut chosen, Some(b), bus_name(b, s));
                     }
                 });
                 if chosen != o.bus {
@@ -308,7 +316,7 @@ pub fn outputs(app: &mut App, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for bus in [Bus::Program, Bus::Preview, Bus::Multiview].into_iter().chain((1..=AUXES).map(Bus::Aux)) {
                 let mut on = s.ndi_outputs.contains(&bus);
-                if ui.checkbox(&mut on, bus_name(bus, &s)).changed() {
+                if ui.checkbox(&mut on, bus_name(bus, s)).changed() {
                     app.send(Command::SetNdi { bus, on });
                 }
             }

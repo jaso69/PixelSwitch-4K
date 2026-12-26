@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use eframe::egui::{self, ColorImage};
-use pixelswitch_proto::{Bus, Command, Device, Event, SoundDevice, State};
+use pixelswitch_proto::{lock, Bus, Command, Device, Event, SoundDevice, State};
 
 use crate::files::Listing;
 
@@ -23,10 +23,22 @@ pub enum Net {
     /// Of that file; the ones that cannot be made do not come.
     Thumb(String, ColorImage),
     Error(String),
+    /// It asks for the password. With what happened to the last one, if there was one.
+    Locked(Option<String>),
+    /// It does not let anybody in, and why.
+    Denied(String),
     Gone,
 }
 
+/// How a connection ended.
+enum End {
+    Cut,
+    /// Nothing to do until someone writes the password.
+    Locked,
+}
+
 pub struct Link {
+    password: Arc<Mutex<Option<String>>>,
     stream: Arc<Mutex<Option<TcpStream>>>,
     pub rx: Receiver<Net>,
 }
@@ -35,19 +47,28 @@ impl Link {
     pub fn start(addr: String, ctx: egui::Context) -> Link {
         let (tx, rx) = channel();
         let stream = Arc::new(Mutex::new(None));
-        let shared = stream.clone();
+        let password = Arc::new(Mutex::new(None));
+        let (shared, known) = (stream.clone(), password.clone());
         std::thread::spawn(move || {
             loop {
-                let _ = session(&addr, &shared, &tx, &ctx);
+                let end = session(&addr, &shared, &known, &tx, &ctx).unwrap_or(End::Cut);
                 *shared.lock().unwrap() = None;
                 if tx.send(Net::Gone).is_err() {
                     return;
                 }
                 ctx.request_repaint();
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(Duration::from_millis(if matches!(end, End::Locked) { 0 } else { 1000 }));
+                while matches!(end, End::Locked) && known.lock().unwrap().is_none() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
         });
-        Link { stream, rx }
+        Link { password, stream, rx }
+    }
+
+    /// Kept only while the program is open, to come in again if the connection is cut.
+    pub fn open(&self, password: String) {
+        *self.password.lock().unwrap() = Some(password);
     }
 
     pub fn send(&self, order: &Command) {
@@ -67,21 +88,46 @@ fn decode(jpeg: &str) -> Result<ColorImage, Box<dyn std::error::Error>> {
     Ok(ColorImage::from_rgb([rgb.width() as usize, rgb.height() as usize], rgb.as_raw()))
 }
 
-fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, tx: &Sender<Net>, ctx: &egui::Context) -> Result<(), Box<dyn std::error::Error>> {
+fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, password: &Mutex<Option<String>>, tx: &Sender<Net>, ctx: &egui::Context) -> Result<End, Box<dyn std::error::Error>> {
     let to = addr.to_socket_addrs()?.next().ok_or("dirección no válida")?;
-    let mut stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
+    let stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     // The engine says something every second: silence is a cut cable.
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    write(&mut stream, &Command::View { bus: Some(Bus::Multiview) })?;
-    write(&mut stream, &Command::Meters { on: true })?;
-    write(&mut stream, &Command::Scan)?;
     let reader = BufReader::new(stream.try_clone()?);
-    *shared.lock().unwrap() = Some(stream);
+    // Until it is in: nothing else is listened to.
+    let mut waiting = Some(stream);
     for line in reader.lines() {
         let msg = match serde_json::from_str(&line?)? {
-            Event::State(s) => Net::State(s),
+            Event::Locked { salt, rounds, nonce } => {
+                let known = password.lock().unwrap().clone();
+                let (Some(p), Some(s)) = (known, &mut waiting) else {
+                    tx.send(Net::Locked(None))?;
+                    return Ok(End::Locked);
+                };
+                write(s, &Command::Login { password: None, proof: Some(lock::prove(&p, &salt, rounds, &nonce)) })?;
+                continue;
+            }
+            Event::Denied { message, wrong: true } => {
+                *password.lock().unwrap() = None;
+                tx.send(Net::Locked(Some(message)))?;
+                return Ok(End::Locked);
+            }
+            Event::Denied { message, .. } => {
+                tx.send(Net::Denied(message))?;
+                return Ok(End::Cut);
+            }
+            Event::State(s) => {
+                // The first: it is in.
+                if let Some(mut stream) = waiting.take() {
+                    write(&mut stream, &Command::View { bus: Some(Bus::Multiview) })?;
+                    write(&mut stream, &Command::Meters { on: true })?;
+                    write(&mut stream, &Command::Scan)?;
+                    *shared.lock().unwrap() = Some(stream);
+                }
+                Net::State(s)
+            }
             Event::Devices { devices, sound_inputs, sound_outputs } => Net::Devices(devices, sound_inputs, sound_outputs),
             Event::Levels { channels, master } => Net::Levels(channels, master),
             Event::Error { message } => Net::Error(message),
@@ -95,5 +141,5 @@ fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, tx: &Sender<Net>, ctx:
         tx.send(msg)?;
         ctx.request_repaint();
     }
-    Ok(())
+    Ok(End::Cut)
 }

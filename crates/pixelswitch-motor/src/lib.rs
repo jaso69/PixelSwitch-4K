@@ -25,7 +25,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use pixelswitch_proto::{Bus, OutputState, PORT};
+use pixelswitch_proto::{Bus, OutputState};
 use tracing::{error, info, warn};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -34,7 +34,7 @@ use winit::monitor::MonitorHandle;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{Fullscreen, Window, WindowId};
 
-use control::Msg;
+use control::{Control, Msg};
 use engine::Engine;
 use gpu::Gpu;
 use output::{Output, Stage};
@@ -47,9 +47,11 @@ pub struct Args {
     /// Fichero de configuración (por defecto, ~/.config/pixelswitch/pixelswitch.json)
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Dirección y puerto de control. Fuera de este equipo no pide contraseña
-    #[arg(long, default_value_t = SocketAddr::from(([127, 0, 0, 1], PORT)))]
-    escuchar: SocketAddr,
+    /// Dirección y puerto de control, fijos. Por defecto, el 7410 de este equipo, o de toda la
+    /// red si se abre desde la interfaz o con «pixelswitch red abrir». Desde otro equipo hace
+    /// falta la contraseña
+    #[arg(long)]
+    escuchar: Option<SocketAddr>,
     /// GPU que mezcla (parte de su nombre); por defecto, la más potente
     #[arg(long)]
     gpu: Option<String>,
@@ -216,7 +218,7 @@ fn work(args: Args) -> anyhow::Result<()> {
     let path = args.config.map_or_else(show::default_path, Ok)?;
     let mut show = show::Show::load(&path)?;
     let (tx, rx) = channel();
-    control::listen(args.escuchar, tx.clone())?;
+    let control = Control::start(args.escuchar, &show.remote, tx.clone())?;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let gpu = Arc::new(Gpu::new(&instance, args.gpu.as_deref())?);
     let stage = Arc::new(Stage::default());
@@ -227,7 +229,7 @@ fn work(args: Args) -> anyhow::Result<()> {
         EventLoop::<Wake>::with_user_event().build().inspect_err(|e| warn!("sin escritorio Wayland no hay salidas a monitores: {e}")).ok()
     };
     let Some(event_loop) = event_loop else {
-        Engine::new(gpu, stage, show, path, Box::new(|_| {})).run(&rx);
+        Engine::new(gpu, stage, show, path, control, Box::new(|_| {})).run(&rx);
         return Ok(());
     };
     for bus in &args.ventana {
@@ -245,7 +247,7 @@ fn work(args: Args) -> anyhow::Result<()> {
                 }
             }
             let _end = End(proxy.clone());
-            Engine::new(gpu, stage, show, path, Box::new(move |o| drop(proxy.send_event(Wake::Outputs(o))))).run(&rx);
+            Engine::new(gpu, stage, show, path, control, Box::new(move |o| drop(proxy.send_event(Wake::Outputs(o))))).run(&rx);
         })
     };
     let mut app = App { instance, gpu, stage, engine: tx.clone(), wanted: BTreeMap::new(), windows: HashMap::new(), monitors: Vec::new(), look: Instant::now(), test: args.ventana };

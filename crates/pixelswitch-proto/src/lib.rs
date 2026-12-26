@@ -2,6 +2,8 @@
 //! per line over TCP, both ways. Inputs and auxiliaries are numbered from 1, as on the
 //! buttons, so that a room controller can be programmed by reading the panel.
 
+pub mod lock;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -553,6 +555,21 @@ pub struct PipState {
     pub preview: bool,
 }
 
+/// Being controlled from other computers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteState {
+    pub open: bool,
+    /// Where it listens was said when starting the engine: it is not changed from here.
+    pub fixed: bool,
+    /// There is a password. Without one, nobody comes in from outside.
+    pub password: bool,
+    /// This computer's address on the network.
+    pub address: Option<String>,
+    /// How many are connected from outside.
+    pub clients: usize,
+}
+
 /// What can be known of a memory without loading it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryInfo {
@@ -588,6 +605,8 @@ pub struct State {
     pub logo: LogoState,
     #[serde(default)]
     pub memories: Vec<MemoryInfo>,
+    #[serde(default)]
+    pub remote: RemoteState,
     pub outputs: Vec<OutputState>,
     /// The NDI sources on the network; None: the engine's computer has no NDI.
     #[serde(default)]
@@ -684,6 +703,12 @@ pub enum Command {
     Thumb { path: String },
     /// Live picture of a bus for this connection (None: no more).
     View { bus: Option<Bus> },
+    /// The first thing from another computer: the password, or the proof of knowing it (see
+    /// `lock`), which does not let it be seen on the network.
+    Login { #[serde(default)] password: Option<String>, #[serde(default)] proof: Option<String> },
+    /// Opens the control to the network, or closes it. Only from the engine's own computer.
+    /// `password`: a new one; None: the one there was.
+    SetRemote { open: bool, #[serde(default)] password: Option<String> },
     /// Turns the engine off. Only from its own computer.
     Quit,
 }
@@ -714,6 +739,10 @@ pub enum Event {
     /// JPEG in base64.
     Picture { bus: Bus, jpeg: String },
     Error { message: String },
+    /// The first thing to another computer: it has to say `login`.
+    Locked { salt: String, rounds: u32, nonce: String },
+    /// Not let in. `wrong`: that was not the password.
+    Denied { message: String, #[serde(default)] wrong: bool },
 }
 
 /// Where each picture goes in the multiview, as fractions of it: x, y, width, height.

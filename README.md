@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.7.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.7.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.8.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.8.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -122,7 +122,8 @@ cerrar la ventana con algo en el aire, pregunta si se deja en marcha o se apaga 
 | Orden | Para qué |
 |---|---|
 | `pixelswitch` | Lo normal: interfaz y motor. |
-| `pixelswitch --conectar EQUIPO` | Manejar la mesa de otro equipo. |
+| `pixelswitch --conectar EQUIPO` | Manejar la mesa de otro equipo, con su contraseña. |
+| `pixelswitch red abrir` / `red cerrar` | Permitirlo o no en este equipo. |
 | `pixelswitch apagar` | Apagar la mesa aunque la interfaz esté cerrada. También con el botón derecho en el icono del menú. |
 | `pixelswitch motor` | Solo el motor, para equipos dedicados. `--help` enseña sus opciones. |
 | `pixelswitch motor --ventana program` | Además, una señal en una ventana, para pruebas. |
@@ -150,7 +151,7 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
-Pendiente: DeckLink, MIDI/Stream Deck, contraseña para el control por red.
+Pendiente: DeckLink, MIDI/Stream Deck, cifrado del control por red.
 
 ## Control desde otros sistemas
 
@@ -165,9 +166,27 @@ printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
 
-Por defecto solo escucha en el propio equipo. `pixelswitch motor --escuchar 0.0.0.0:7410` lo abre a la red
-**sin contraseña ni cifrado**: quien entre ve los nombres de carpetas, imágenes y vídeos de este equipo, y sus miniaturas; y el estado incluye las direcciones de las señales de red con
-sus contraseñas: solo en redes de confianza.
+### Desde otro equipo
+
+De fábrica solo escucha en el propio equipo, que nunca necesita contraseña. Para manejar la mesa desde otro, en
+«Salidas y formato» se pone una y se pulsa «Abrir a la red»; en un equipo sin pantalla, `pixelswitch red abrir`
+(y `pixelswitch red cerrar`). Solo se cambia desde el equipo de la mesa, y al cambiarla se echa a los conectados.
+
+Si el equipo de la mesa tiene cortafuegos (Fedora lo trae), hay que dejar pasar el puerto:
+`sudo firewall-cmd --permanent --add-port=7410/tcp && sudo firewall-cmd --reload`, o `sudo ufw allow 7410/tcp`.
+
+Un sistema de control la dice en la primera línea, y después manda sus órdenes:
+
+```sh
+printf '{"cmd":"login","password":"…"}\n{"cmd":"cut"}\n' | nc -q1 192.168.1.20 7410
+```
+
+Así la contraseña viaja a la vista. La interfaz no la envía: el motor saluda con `locked` (`salt`, `rounds`, `nonce`) y
+se contesta `{"cmd":"login","proof":"…"}`, que se calcula como en `crates/pixelswitch-proto/src/lock.rs`.
+
+La contraseña decide quién entra, pero **lo demás no va cifrado**: quien pueda espiar esa red ve el estado, que incluye
+las direcciones de las señales de red con sus contraseñas. Es para la red del montaje, no para una wifi abierta.
+Con `pixelswitch motor --escuchar DIRECCIÓN:PUERTO` se fija dónde escucha; desde fuera también pide la contraseña.
 
 ## Cómo está hecho
 

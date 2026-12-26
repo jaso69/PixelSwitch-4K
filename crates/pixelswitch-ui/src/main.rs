@@ -7,6 +7,7 @@ mod memory;
 mod motor;
 mod net;
 mod pip;
+mod remote;
 mod setup;
 mod sound;
 mod take;
@@ -37,6 +38,12 @@ pub struct App {
     addr: String,
     /// None: the mixer is another computer's.
     motor: Option<motor::Motor>,
+    /// The other computer asks for its password.
+    login: Option<remote::Login>,
+    /// Why it does not let anybody in.
+    denied: Option<String>,
+    /// The new password, being written.
+    pub password: String,
     /// Asking what to do with the engine.
     closing: bool,
     pub state: Option<State>,
@@ -86,6 +93,11 @@ struct Cli {
 enum Only {
     /// Solo el motor, sin interfaz: para equipos dedicados
     Motor(pixelswitch_motor::Args),
+    /// Abre o cierra el control desde otros equipos (la mesa tiene que estar en marcha)
+    Red {
+        #[command(subcommand)]
+        what: remote::Red,
+    },
     /// Apaga la mesa de este equipo, aunque la interfaz esté cerrada
     Apagar,
 }
@@ -94,6 +106,7 @@ fn main() -> anyhow::Result<()> {
     let cli = <Cli as clap::Parser>::parse();
     match cli.only {
         Some(Only::Motor(args)) => pixelswitch_motor::run(args),
+        Some(Only::Red { what }) => return remote::run(what),
         Some(Only::Apagar) => return motor::turn_off(),
         None => {}
     }
@@ -115,6 +128,9 @@ fn main() -> anyhow::Result<()> {
                 link: Link::start(addr.clone(), cc.egui_ctx.clone()),
                 addr,
                 motor,
+                login: None,
+                denied: None,
+                password: String::new(),
                 closing: false,
                 state: None,
                 picture: None,
@@ -167,6 +183,11 @@ pub fn key(ui: &mut Ui, size: Vec2, top: &str, bottom: &str, lit: Option<Color32
 }
 
 impl App {
+    /// The engine is this computer's.
+    pub fn here(&self) -> bool {
+        self.motor.is_some()
+    }
+
     pub fn send(&self, order: Command) {
         self.link.send(&order);
     }
@@ -178,7 +199,9 @@ impl App {
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.link.rx.try_recv() {
             match msg {
-                Net::State(s) => self.state = Some(*s),
+                Net::State(s) => (self.state, self.login, self.denied) = (Some(*s), None, None),
+                Net::Locked(why) => self.login = Some(remote::Login::new(why)),
+                Net::Denied(why) => self.denied = Some(why),
                 Net::Devices(video, into, out) => (self.devices, self.sound_inputs, self.sound_outputs) = (video, into, out),
                 Net::Levels(channels, master) => self.meters.take(channels, master),
                 Net::Files(l) => {
@@ -223,6 +246,7 @@ impl App {
                     self.drafts = Default::default();
                     self.take = None;
                     self.pip.stop_picking();
+                    self.password.clear();
                     if matches!(page, Page::Inputs | Page::Sound) {
                         self.send(Command::Scan);
                     }
@@ -254,7 +278,10 @@ impl App {
                 Some(why) => format!("El motor no arranca:\n\n{why}\n\nRegistro: {}", motor::log_path().display()),
                 None => "Arrancando…".into(),
             },
-            None => format!("Esperando a la mesa de {}…", self.addr),
+            None => match &self.denied {
+                Some(why) => format!("La mesa de {} no deja entrar:\n\n{why}", self.addr),
+                None => format!("Esperando a la mesa de {}…", self.addr),
+            },
         }
     }
 
@@ -479,6 +506,9 @@ impl eframe::App for App {
                         self.motor = Some(motor::Motor::start());
                     }
                 });
+                return;
+            }
+            if self.state.is_none() && remote::ask(ui, &self.addr, &mut self.login, &self.link) {
                 return;
             }
             if self.state.is_none() {
