@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, sync_channel};
 use std::time::Duration;
 
 use anyhow::Context;
-use mesa_proto::{Bus, Command, Event, OutputState};
+use pixelswitch_proto::{Bus, Command, Event, OutputState};
 use tracing::{info, warn};
 
 /// Longest order accepted.

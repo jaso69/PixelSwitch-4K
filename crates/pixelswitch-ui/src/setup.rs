@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use eframe::egui::{self, ComboBox, RichText, TextEdit, Ui};
-use mesa_proto::{AUXES, Bus, Command, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
+use pixelswitch_proto::{AUXES, Bus, Command, Format, INPUTS, InputConfig, Kind, Pattern, Signal, State};
 
 use crate::{App, theme};
 

@@ -1,6 +1,6 @@
 [package]
-name = "mesa-proto"
-description = "Configuración y protocolo de control de la mesa"
+name = "pixelswitch-proto"
+description = "Configuración y protocolo de control de PixelSwitch 4K"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 //! What is on air and what comes next: only the logic, without pictures.
 
-use mesa_proto::{AUXES, Bus, Effect, INPUTS, MAX_MS};
+use pixelswitch_proto::{AUXES, Bus, Effect, INPUTS, MAX_MS};
 use serde::{Deserialize, Serialize};
 
 /// How long the fade to black takes.

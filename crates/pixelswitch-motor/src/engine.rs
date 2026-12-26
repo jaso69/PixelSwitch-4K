@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use mesa_proto::{Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, Signal, State, Stats, multiview};
+use pixelswitch_proto::{Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, OutputState, Signal, State, Stats, multiview};
 use tracing::{error, warn};
 
 use crate::control::{Client, Msg, line};
@@ -475,7 +475,7 @@ impl Engine {
             Command::Scan => {
                 let tx = self.devices.0.clone();
                 std::thread::spawn(move || {
-                    let found = mesa_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats })).collect();
+                    let found = pixelswitch_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats })).collect();
                     let _ = tx.send((id, found));
                 });
             }

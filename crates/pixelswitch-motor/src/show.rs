@@ -1,11 +1,11 @@
-//! What is kept from one day to the next: `~/.config/mesa-video/mesa.json`.
+//! What is kept from one day to the next: `~/.config/pixelswitch/pixelswitch.json`.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use mesa_proto::{Bus, Format, INPUTS, InputConfig, Kind, Pattern};
+use pixelswitch_proto::{Bus, Format, INPUTS, InputConfig, Kind, Pattern};
 use serde::{Deserialize, Serialize};
 
 use crate::mixer::Mixer;
@@ -41,7 +41,7 @@ pub fn default_path() -> anyhow::Result<PathBuf> {
         Some(d) => PathBuf::from(d),
         None => PathBuf::from(std::env::var_os("HOME").context("no hay carpeta personal (HOME)")?).join(".config"),
     };
-    Ok(base.join("mesa-video/mesa.json"))
+    Ok(base.join("pixelswitch/pixelswitch.json"))
 }
 
 impl Show {

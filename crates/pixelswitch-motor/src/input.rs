@@ -11,7 +11,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
-use mesa_proto::{Format, Kind, Pattern, Signal};
+use pixelswitch_proto::{Format, Kind, Pattern, Signal};
 use tracing::{info, warn};
 
 /// Without frames for this long, a live source has lost its signal.

@@ -1,4 +1,4 @@
-//! `mesaui`: the operator's interface. It keeps nothing of its own: it paints what the
+//! `pixelswitch`: the operator's interface. It keeps nothing of its own: it paints what the
 //! engine says, so there may be several at once.
 
 mod net;
@@ -8,7 +8,7 @@ mod theme;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
-use mesa_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, State, multiview};
+use pixelswitch_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, State, multiview};
 use net::{Link, Net};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -40,18 +40,18 @@ fn main() -> eframe::Result {
     let addr = match args.next() {
         None => format!("127.0.0.1:{PORT}"),
         Some(a) if a.starts_with('-') => {
-            println!("Uso: mesaui [EQUIPO[:PUERTO]]   (por defecto, la mesa de este equipo)");
+            println!("Uso: pixelswitch [EQUIPO[:PUERTO]]   (por defecto, la mesa de este equipo)");
             return Ok(());
         }
         Some(a) if a.contains(':') => a,
         Some(a) => format!("{a}:{PORT}"),
     };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Mesa de vídeo").with_app_id("mesa-video").with_inner_size([1280.0, 860.0]).with_min_inner_size([900.0, 600.0]),
+        viewport: egui::ViewportBuilder::default().with_title("PixelSwitch 4K").with_app_id("pixelswitch").with_inner_size([1280.0, 860.0]).with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "mesa-video",
+        "pixelswitch",
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
@@ -298,7 +298,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(12.0)).show(ui, |ui| {
             self.header(ui);
             if self.state.is_none() {
-                ui.centered_and_justified(|ui| ui.label(RichText::new(format!("Esperando al motor en {}…\n\nSe arranca con «mesad»", self.addr)).size(20.0).color(theme::WARN)));
+                ui.centered_and_justified(|ui| ui.label(RichText::new(format!("Esperando al motor en {}…\n\nSe arranca con «pixelswitchd»", self.addr)).size(20.0).color(theme::WARN)));
                 return;
             }
             match self.page {

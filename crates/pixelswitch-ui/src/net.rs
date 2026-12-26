@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use eframe::egui::{self, ColorImage};
-use mesa_proto::{Bus, Command, Device, Event, State};
+use pixelswitch_proto::{Bus, Command, Device, Event, State};
 
 pub enum Net {
     State(Box<State>),

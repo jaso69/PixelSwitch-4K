@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dependencias de la mesa en Ubuntu/Debian. Uso: pkexec "$PWD/scripts/instalar-dependencias.sh"
+# Dependencias de PixelSwitch 4K en Ubuntu/Debian. Uso: pkexec "$PWD/scripts/instalar-dependencias.sh"
 # Rust va aparte: https://rustup.rs
 set -euo pipefail
 apt-get update

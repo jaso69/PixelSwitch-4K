@@ -1,4 +1,4 @@
-//! What the engine (`mesad`) and whoever controls it say to each other: one JSON object
+//! What the engine (`pixelswitchd`) and whoever controls it say to each other: one JSON object
 //! per line over TCP, both ways. Inputs and auxiliaries are numbered from 1, as on the
 //! buttons, so that a room controller can be programmed by reading the panel.
 

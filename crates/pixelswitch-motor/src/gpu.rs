@@ -8,7 +8,7 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use anyhow::Context;
 use gstreamer_video as gst_video;
 use gst_video::prelude::*;
-use mesa_proto::Effect;
+use pixelswitch_proto::Effect;
 use tracing::{error, info};
 use wgpu::util::DeviceExt;
 

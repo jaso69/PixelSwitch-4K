@@ -1,4 +1,4 @@
-//! `mesad`: the video mixer's engine. This thread owns the windows of the outputs; the
+//! `pixelswitchd`: the video mixer's engine. This thread owns the windows of the outputs; the
 //! mix goes in its own (`engine.rs`).
 
 mod control;
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::Parser;
-use mesa_proto::{Bus, OutputState, PORT};
+use pixelswitch_proto::{Bus, OutputState, PORT};
 use tracing::{error, info, warn};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -35,9 +35,9 @@ use output::{Output, Stage};
 const LOOK: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
-#[command(name = "mesad", version, about = "Motor de la mesa de vídeo")]
+#[command(name = "pixelswitchd", version, about = "Motor de PixelSwitch 4K")]
 struct Args {
-    /// Fichero de configuración (por defecto, ~/.config/mesa-video/mesa.json)
+    /// Fichero de configuración (por defecto, ~/.config/pixelswitch/pixelswitch.json)
     #[arg(long)]
     config: Option<PathBuf>,
     /// Dirección y puerto de control. Fuera de este equipo no pide contraseña
@@ -103,13 +103,13 @@ impl App {
         self.windows.retain(|name, _| test.contains(name) || (wanted.contains_key(name) && found.iter().any(|m| &m.0.monitor == name)));
         for (state, monitor) in found {
             if self.wanted.contains_key(&state.monitor) && !self.windows.contains_key(&state.monitor) {
-                let attrs = Window::default_attributes().with_title(format!("Mesa · {}", state.monitor)).with_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+                let attrs = Window::default_attributes().with_title(format!("PixelSwitch 4K · {}", state.monitor)).with_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
                 self.open(event_loop, attrs, state.monitor, false);
             }
         }
         for name in test {
             if !self.windows.contains_key(&name) {
-                let attrs = Window::default_attributes().with_title(format!("Mesa · {name}")).with_inner_size(winit::dpi::LogicalSize::new(960, 540));
+                let attrs = Window::default_attributes().with_title(format!("PixelSwitch 4K · {name}")).with_inner_size(winit::dpi::LogicalSize::new(960, 540));
                 self.open(event_loop, attrs, name, true);
             }
         }

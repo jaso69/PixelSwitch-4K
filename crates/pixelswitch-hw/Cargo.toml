@@ -1,5 +1,5 @@
 [package]
-name = "mesa-hw"
+name = "pixelswitch-hw"
 description = "Detección de capturadoras y salidas de vídeo"
 edition.workspace = true
 version.workspace = true

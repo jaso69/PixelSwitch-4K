@@ -1587,58 +1587,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mesa-hw"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gstreamer",
- "serde",
-]
-
-[[package]]
-name = "mesa-motor"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "base64",
- "clap",
- "epaint_default_fonts",
- "gstreamer",
- "gstreamer-app",
- "gstreamer-video",
- "image",
- "mesa-hw",
- "mesa-proto",
- "pollster",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "mesa-proto"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mesa-ui"
-version = "0.1.0"
-dependencies = [
- "base64",
- "eframe",
- "image",
- "mesa-proto",
- "serde_json",
-]
-
-[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2271,6 +2219,58 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pixelswitch-hw"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gstreamer",
+ "serde",
+]
+
+[[package]]
+name = "pixelswitch-motor"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "base64",
+ "clap",
+ "epaint_default_fonts",
+ "gstreamer",
+ "gstreamer-app",
+ "gstreamer-video",
+ "image",
+ "pixelswitch-hw",
+ "pixelswitch-proto",
+ "pollster",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "pixelswitch-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pixelswitch-ui"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "eframe",
+ "image",
+ "pixelswitch-proto",
+ "serde_json",
+]
 
 [[package]]
 name = "pkg-config"

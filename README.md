@@ -1,25 +1,24 @@
-# Mesa de vídeo
+# PixelSwitch 4K
 
 Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con Linux
 (Wayland), varias salidas HDMI/DisplayPort y capturadoras de cualquier marca.
-Nombre provisional.
 
 | Programa | Qué es |
 |---|---|
-| `mesad` | El motor: entradas, mezcla y salidas. Sigue en el aire aunque se cierre la interfaz. |
-| `mesaui` | La interfaz del operador, en el mismo equipo o en otro. Puede haber varias a la vez. |
+| `pixelswitchd` | El motor: entradas, mezcla y salidas. Sigue en el aire aunque se cierre la interfaz. |
+| `pixelswitch` | La interfaz del operador, en el mismo equipo o en otro. Puede haber varias a la vez. |
 
 ## Compilar y arrancar
 
 ```sh
 pkexec "$PWD/scripts/instalar-dependencias.sh"   # solo en un equipo nuevo
 cargo build --release
-./target/release/mesad       # el motor
-./target/release/mesaui      # la interfaz
+./target/release/pixelswitchd       # el motor
+./target/release/pixelswitch        # la interfaz
 ```
 
 La primera vez no ocupa ningún monitor: se eligen en «Salidas y formato».
-Sin ocupar monitores se puede ver una señal en una ventana: `mesad --ventana program`.
+Sin ocupar monitores se puede ver una señal en una ventana: `pixelswitchd --ventana program`.
 
 **Teclas:** `1`–`8` previo, `Mayús`+`1`–`8` programa, `Espacio` CUT, `Intro` AUTO.
 Un clic en una entrada del multiview la pone en previo.
@@ -30,7 +29,7 @@ Un clic en una entrada del multiview la pone en previo.
 - PGM/PVW, CUT, AUTO, palanca, fundido a negro, 5 transiciones, 4 auxiliares y multiview.
 - Cada monitor muestra la señal que se elija. Se pueden conectar y desconectar en marcha.
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
-- Todo se guarda en `~/.config/mesa-video/mesa.json` y vuelve igual al arrancar.
+- Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
 
 Pendiente: NDI y DeckLink; PiP, chroma, rótulos y memorias; audio, grabación y emisión;
 MIDI/Stream Deck, contraseña para el control por red, licencias y paquete para la distro.
@@ -45,7 +44,7 @@ printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 
 Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`,
 `set_input`, `set_output`, `set_format`, `scan`, `view`. Sus campos están en
-`crates/mesa-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
+`crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
 
 Por defecto solo escucha en el propio equipo. `--escuchar 0.0.0.0:7410` lo abre a la red
@@ -54,13 +53,13 @@ sus contraseñas: solo en redes de confianza.
 
 ## Cómo está hecho
 
-- `mesa-motor/src/input.rs`: un hilo por entrada con su *pipeline* de GStreamer; deja el último fotograma.
+- `pixelswitch-motor/src/input.rs`: un hilo por entrada con su *pipeline* de GStreamer; deja el último fotograma.
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.
 - `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto.
-- `mesa-hw`: copia de la detección de RPG-Wall (0.1.33). No hay ninguna dependencia de ese proyecto.
+- `pixelswitch-hw`: copia de la detección de RPG-Wall (0.1.33). No hay ninguna dependencia de ese proyecto.
 
 ## Licencia
 
-[GPL-3.0 o posterior](LICENSE). Incluye los dos ficheros de `mesa-hw` que vienen de RPG-Wall,
+[GPL-3.0 o posterior](LICENSE). Incluye los dos ficheros de `pixelswitch-hw` que vienen de RPG-Wall,
 publicados aquí por su autor con esta misma licencia; el resto de RPG-Wall no forma parte de este proyecto.
