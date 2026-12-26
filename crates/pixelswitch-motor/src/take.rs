@@ -205,7 +205,8 @@ fn choose(format: Format) -> anyhow::Result<Choice> {
         let encoder = encoder(name, format, enough(format))?;
         let asked = gst::ElementFactory::make("capsfilter").property("caps", profile(level)).build()?;
         let sink = gst::ElementFactory::make("fakesink").property("sync", false).build()?;
-        let all = [&src, &filter, &encoder, &asked, &sink];
+        let convert = gst::ElementFactory::make("videoconvert").build()?;
+        let all = [&src, &filter, &convert, &encoder, &asked, &sink];
         pipeline.0.add_many(all)?;
         gst::Element::link_many(all)?;
         pipeline.0.set_state(gst::State::Playing)?;
@@ -290,6 +291,8 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
     let video = gst_app::AppSrc::builder().caps(&video_caps(format)?).format(gst::Format::Time).max_buffers(waiting * 2).build();
     let (name, level) = choose(format)?;
     let compress = encoder(name, format, kbps)?;
+    // Some do not take NV12; with the rest it does nothing.
+    let suit = make("videoconvert")?;
     let parse = make("h264parse")?;
     parse.set_property("config-interval", if file.is_some() { 0i32 } else { -1 });
     let asked = make("capsfilter")?;
@@ -301,7 +304,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
     set(&aac, "bitrate", "192000");
     let aac_parse = make("aacparse")?;
     let audio_queue = make("queue")?;
-    let picture = [video.upcast_ref(), &compress, &asked, &parse, &video_queue];
+    let picture = [video.upcast_ref(), &suit, &compress, &asked, &parse, &video_queue];
     let heard = [audio.upcast_ref(), &convert, &aac, &aac_parse, &audio_queue];
     pipeline.0.add_many(picture)?;
     pipeline.0.add_many(heard)?;
