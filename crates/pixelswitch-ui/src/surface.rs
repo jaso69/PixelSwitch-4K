@@ -479,6 +479,9 @@ impl Hub {
             Action::Effect(e) => face("Trans.", e.label(), when(s.effect == e, BLUE)),
             Action::Pip(n) | Action::PipPreview(n) => {
                 let Some(p) = s.pips.get(n.wrapping_sub(1)) else { return face("", "", DIM) };
+                if p.config.source == 0 {
+                    return face(&format!("PiP {n}"), "vacío", DIM);
+                }
                 let name = s.inputs.get(p.config.source - 1).map(|i| i.config.name.as_str()).unwrap_or_default();
                 if matches!(action, Action::Pip(_)) { face(&format!("PiP {n}"), name, when(p.on || p.level > 0.0, RED)) } else { face(&format!("PiP {n}"), "previo", when(p.preview, GREEN)) }
             }

@@ -53,23 +53,27 @@ Son cuatro señales aparte del programa: para un monitor de escenario, una panta
 # PiP y croma
 
 ## Una imagen dentro de otra
-Hay dos recuadros, y cada uno lleva la entrada que se quiera.
-1. Elige **PiP 1** o **PiP 2** y, en **Imagen**, su entrada.
+Hay dos recuadros, **PiP 1** y **PiP 2**, y cada uno lleva la entrada que se quiera. Se colocan en la pestaña **PiP**.
+1. Elige **PiP 1** o **PiP 2**. Si está vacío, pulsa la entrada que va dentro.
 2. Arrastra el recuadro para moverlo, y su esquina para el tamaño. O usa los botones de **Sitio**.
 3. Con **Poner en el aire** entra, y se queda aunque cambie el programa.
 
 Mientras se ajusta se ve en el previo. Si ya está en el aire, los cambios se ven también en programa.
 
+## Quitar o eliminar un PiP
+- **Quitarlo del aire:** el mismo botón que lo puso. Sigue preparado para otra vez.
+- **Eliminar el PiP:** abajo del todo de sus controles. Lo deja vacío, sin entrada ni ajustes. Si está en el aire, se va con su fundido.
+
 ## Dos personas a medias
 Pon una en cada PiP, pulsa **Mitad** en los dos y coloca uno a la izquierda y otro a la derecha.
 
 ## Forma, borde y fundido
-**Cuadrada** y **Vertical** recortan los lados, y con los números se recorta cada uno por separado. **Fundido** es lo que tarda en entrar y salir.
+**Cuadrada** y **Vertical** recortan los lados. En **Recorte, borde y fundido** se recorta cada lado por separado. El fundido es lo que tarda en entrar y salir.
 
 ## Croma: quitar el fondo verde o azul
-1. Elige en **Imagen** la entrada con la tela de color.
-2. Pulsa **Quitar fondo**: busca solo el color. Si no acierta, pulsa **Cuentagotas** y haz clic sobre la tela.
-3. Con **Completa**, la persona queda sobre lo que haya en programa.
+1. En la pestaña **PiP**, pon en un PiP la entrada con la tela de color.
+2. En la pestaña **Croma**, pulsa **Quitar fondo**: busca solo el color. Si no acierta, pulsa **Cuentagotas** y haz clic sobre la tela.
+3. Con **A pantalla completa**, la persona queda sobre lo que haya en programa.
 
 Si hay que afinar:
 - **Quita:** súbelo si queda fondo; bájalo si se borra parte de la persona.
@@ -191,10 +195,11 @@ Grabar y emitir piden mantener la tecla un segundo.
 # Grabar y emitir
 
 ## Grabar
-**GRABAR** guarda el programa con su sonido en MP4. Va a la carpeta de vídeos, dentro de PixelSwitch, o a la que se escriba en **Carpeta**.
+**GRABAR** guarda el programa con su sonido en MP4. Va a la carpeta de vídeos, dentro de PixelSwitch, o a la que se elija en **Elegir carpeta…**, donde también se puede crear una nueva.
 
 - Si se va la luz, se pierden solo los últimos segundos.
 - Con menos de 500 MB libres, la grabación se cierra sola.
+- Para grabar en una memoria USB, mejor con formato exFAT: en FAT32 ningún fichero puede pasar de 4 GB.
 
 ## Emitir en YouTube, Twitch o Facebook
 1. Pulsa el nombre del servicio: rellena el servidor.
@@ -258,7 +263,7 @@ pixelswitch apagar
 ```
 
 ## El registro
-Ahí queda lo que ha hecho el motor, útil para pedir ayuda. El de la vez anterior está al lado, en motor.log.anterior.
+Ahí queda lo que ha hecho el motor, útil para pedir ayuda. El de la vez anterior está al lado, en motor.log.anterior. Entre los dos no pasan de unos 20 MB.
 ```
 ~/.local/state/pixelswitch/motor.log
 ```

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
-use pixelswitch_proto::{Command, FileEntry, FileKind, Folder, INPUTS, Kind, Logo};
+use pixelswitch_proto::{Command, FileEntry, FileKind, Folder, INPUTS, Kind, Logo, RecordConfig};
 
 use crate::{App, theme};
 
@@ -14,6 +14,8 @@ pub enum Purpose {
     /// Of an input, from 0.
     Input(usize),
     Logo,
+    /// Not a file, but the folder for the recordings.
+    Recordings,
 }
 
 pub struct Listing {
@@ -31,6 +33,8 @@ pub struct Browser {
     thumbs: HashMap<String, Option<TextureHandle>>,
     filter: String,
     by_name: bool,
+    /// One to be made inside.
+    folder: String,
 }
 
 const CELL: Vec2 = Vec2::new(172.0, 138.0);
@@ -49,8 +53,12 @@ impl Browser {
 }
 
 pub fn open(app: &mut App, purpose: Purpose) {
-    app.send(Command::Browse { dir: app.last_dir.clone() });
-    app.browser = Some(Browser { purpose, listing: None, thumbs: HashMap::new(), filter: String::new(), by_name: false });
+    let from = match (purpose, &app.state) {
+        (Purpose::Recordings, Some(s)) => Some(s.record_dir.clone()),
+        _ => app.last_dir.clone(),
+    };
+    app.send(Command::Browse { dir: from });
+    app.browser = Some(Browser { purpose, listing: None, thumbs: HashMap::new(), filter: String::new(), by_name: false, folder: String::new() });
 }
 
 /// The name without its ending.
@@ -88,6 +96,7 @@ fn chosen(app: &mut App, purpose: Purpose, path: &str) {
                 app.send(Command::LogoPreview { on: true });
             }
         }
+        Purpose::Recordings => app.send(Command::SetRecording { config: RecordConfig { dir: Some(path.into()), ..s.record_config.clone() } }),
     }
 }
 
@@ -145,6 +154,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             ui.heading(match b.purpose {
                 Purpose::Input(i) if i < INPUTS => format!("Imagen o vídeo para la entrada {}", i + 1),
+                Purpose::Recordings => "Carpeta para las grabaciones".into(),
                 _ => "Imagen del logotipo".into(),
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -169,6 +179,21 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             }
             ui.add(egui::Label::new(RichText::new(&l.dir).color(theme::MUTED)).truncate());
         });
+        if b.purpose == Purpose::Recordings {
+            ui.horizontal(|ui| {
+                let new = b.folder.trim();
+                let right = !new.contains('/') && !new.starts_with('.');
+                let label = if new.is_empty() { "Grabar en esta carpeta" } else { "Crearla y grabar en ella" };
+                if ui.add_enabled(right && l.trouble.is_none(), egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(theme::BLUE)).clicked() {
+                    let dir = l.dir.trim_end_matches('/');
+                    done = Some(if new.is_empty() { l.dir.clone() } else { format!("{dir}/{new}") });
+                }
+                ui.add(egui::TextEdit::singleline(&mut b.folder).hint_text("o el nombre de una nueva, dentro de esta").desired_width(300.0).char_limit(80));
+                if !right {
+                    ui.colored_label(theme::WARN, "sin barras, y sin un punto al principio");
+                }
+            });
+        }
         ui.separator();
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -188,13 +213,18 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     return;
                 }
                 let filter = b.filter.to_lowercase();
-                let fits = |e: &&FileEntry| (b.purpose != Purpose::Logo || e.kind != FileKind::Video) && (filter.is_empty() || e.name.to_lowercase().contains(&filter));
+                let useful = |k: FileKind| match b.purpose {
+                    Purpose::Input(_) => true,
+                    Purpose::Logo => k != FileKind::Video,
+                    Purpose::Recordings => k == FileKind::Folder,
+                };
+                let fits = |e: &&FileEntry| useful(e.kind) && (filter.is_empty() || e.name.to_lowercase().contains(&filter));
                 let mut shown: Vec<&FileEntry> = l.entries.iter().filter(fits).collect();
                 if b.by_name {
                     shown.sort_by_key(|e| (e.kind != FileKind::Folder, e.name.to_lowercase()));
                 }
                 if shown.is_empty() {
-                    ui.colored_label(theme::MUTED, "Aquí no hay imágenes ni vídeos.");
+                    ui.colored_label(theme::MUTED, if b.purpose == Purpose::Recordings { "No tiene más carpetas dentro." } else { "Aquí no hay imágenes ni vídeos." });
                 }
                 let gap = ui.spacing().item_spacing.x;
                 let columns = (((ui.available_width() - 14.0 + gap) / (CELL.x + gap)) as usize).max(1);
@@ -220,7 +250,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         app.send(Command::Browse { dir: Some(dir) });
     }
     if let Some(path) = done {
-        app.last_dir = b.listing.as_ref().map(|l| l.dir.clone());
+        if b.purpose != Purpose::Recordings {
+            app.last_dir = b.listing.as_ref().map(|l| l.dir.clone());
+        }
         chosen(app, b.purpose, &path);
     } else if !close && !modal.should_close() {
         app.browser = Some(b);

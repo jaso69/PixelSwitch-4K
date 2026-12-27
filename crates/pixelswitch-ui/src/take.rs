@@ -3,13 +3,13 @@
 use eframe::egui::{self, Color32, ComboBox, RichText, Ui, Vec2};
 use pixelswitch_proto::{Command, RecordConfig, State, TakeState};
 
+use crate::files::{self, Purpose};
 use crate::setup::{field, secret};
 use crate::{App, key, theme};
 
 /// What is being written, until «Guardar».
 #[derive(Clone, PartialEq)]
 pub struct Draft {
-    dir: String,
     server: String,
     /// Empty: the one there was.
     key: String,
@@ -66,7 +66,7 @@ fn details(ui: &mut Ui, t: &TakeState) {
 
 pub fn page(app: &mut App, ui: &mut Ui) {
     let Some(s) = app.state.clone() else { return };
-    let saved = Draft { dir: s.record_config.dir.clone().unwrap_or_default(), server: s.stream_server.clone(), key: String::new(), kbps: s.stream_kbps };
+    let saved = Draft { server: s.stream_server.clone(), key: String::new(), kbps: s.stream_kbps };
     let mut d = app.take.clone().unwrap_or_else(|| saved.clone());
     let card = || egui::Frame::new().fill(theme::CARD).corner_radius(8).inner_margin(14);
 
@@ -91,11 +91,15 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         }
         ui.horizontal(|ui| {
             ui.label("Carpeta");
-            field(ui, &mut d.dir, &s.record_dir, 420.0, 4096);
-            if d.dir.trim() != saved.dir && ui.add(egui::Button::new("Guardar").fill(theme::BLUE)).clicked() {
-                app.send(Command::SetRecording { config: RecordConfig { dir: Some(d.dir.trim().into()), mbps: s.record_config.mbps } });
-                d.dir = d.dir.trim().into();
+            if ui.button("Elegir carpeta…").on_hover_text(if s.record.on { "Para la próxima grabación" } else { "Dónde se guardan las grabaciones" }).clicked() {
+                files::open(app, Purpose::Recordings);
             }
+            if s.record_config.dir.is_some() && ui.button("La de siempre").on_hover_text("Vídeos, en la carpeta PixelSwitch").clicked() {
+                app.send(Command::SetRecording { config: RecordConfig { dir: None, mbps: s.record_config.mbps } });
+            }
+            ui.add(egui::Label::new(&s.record_dir).truncate()).on_hover_text(&s.record_dir);
+        });
+        ui.horizontal(|ui| {
             ui.label("Calidad");
             let mbps = s.record_config.mbps;
             let mut new = mbps;
@@ -167,10 +171,10 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 if ui.add(egui::Button::new("Guardar").fill(theme::BLUE)).clicked() {
                     let new = d.key.trim();
                     app.send(Command::SetStream { server: d.server.trim().into(), key: (!new.is_empty()).then(|| new.into()), kbps: d.kbps });
-                    d = Draft { server: d.server.trim().into(), key: String::new(), ..d.clone() };
+                    d = Draft { server: d.server.trim().into(), key: String::new(), kbps: d.kbps };
                 }
                 if ui.button("Deshacer").clicked() {
-                    d = Draft { dir: d.dir.clone(), ..saved.clone() };
+                    d = saved.clone();
                 }
                 if s.stream.on {
                     ui.colored_label(theme::WARN, "se aplicará la próxima vez que emitas");

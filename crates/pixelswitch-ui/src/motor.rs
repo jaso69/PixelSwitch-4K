@@ -91,7 +91,7 @@ fn run(program: &PathBuf) -> std::io::Result<ExitStatus> {
     let _ = std::fs::rename(&log, log.with_extension("log.anterior"));
     let out = File::create(&log)?;
     let mut command = Command::new(program);
-    command.arg("motor").env("NO_COLOR", "1").stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+    command.arg("motor").arg("--registro").arg(&log).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
     // In a session of its own: closing the terminal or Ctrl+C do not take it off air.
     // SAFETY: setsid is a plain system call, allowed between fork and exec.
     unsafe {

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, ComboBox, CursorIcon, DragValue, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
-use pixelswitch_proto::{Command, INPUTS, PIP_BORDER_MAX, Pip, PipState, State};
+use pixelswitch_proto::{Command, INPUTS, Kind, PIP_BORDER_MAX, Pip, PipState, State};
 
 use crate::{App, key, theme};
 
@@ -29,8 +29,17 @@ enum Pick {
     Hand,
 }
 
+/// Few things at a time: there is no time to look for them.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tab {
+    #[default]
+    Box,
+    Key,
+}
+
 #[derive(Default)]
 pub struct Editor {
+    tab: Tab,
     /// From 0.
     which: usize,
     draft: Option<(Pip, Instant)>,
@@ -95,7 +104,7 @@ const PLACES: [(&str, f32, f32); 6] = [
 const SHAPES: [(&str, Option<f32>); 3] = [("Entera", None), ("Cuadrada", Some(1.0)), ("Vertical", Some(9.0 / 16.0))];
 
 fn source_name(s: &State, n: usize) -> String {
-    let name = s.inputs.get(n - 1).map(|i| i.config.name.as_str()).unwrap_or_default();
+    let name = s.inputs.get(n.wrapping_sub(1)).map(|i| i.config.name.as_str()).unwrap_or_default();
     if name.is_empty() { format!("Entrada {n}") } else { format!("{n} · {name}") }
 }
 
@@ -113,14 +122,20 @@ fn switches(app: &App, ui: &mut Ui, i: usize, p: &PipState, name: String, width:
 }
 
 /// In the mixer's page. True: to the page where they are adjusted.
-pub fn row(app: &App, ui: &mut Ui, s: &State) -> bool {
+pub fn row(app: &mut App, ui: &mut Ui, s: &State) -> bool {
     let mut adjust = false;
     ui.horizontal(|ui| {
         let width = ((ui.available_width() - 2.0 * 90.0 - 100.0) / 2.0).clamp(80.0, 170.0);
         for (i, p) in s.pips.iter().enumerate() {
+            if p.config.source == 0 {
+                if ui.add_sized([width + 82.0, 32.0], egui::Button::new(RichText::new(format!("PiP {}: añadir…", i + 1)).color(theme::MUTED))).clicked() {
+                    (app.pip.which, app.pip.tab, adjust) = (i, Tab::Box, true);
+                }
+                continue;
+            }
             switches(app, ui, i, p, format!("PiP {}: {}", i + 1, source_name(s, p.config.source)), width);
         }
-        adjust = ui.button("Ajustar").clicked();
+        adjust |= ui.button("Ajustar").clicked();
     });
     adjust
 }
@@ -134,6 +149,12 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     let mut p = before.clone();
 
     ui.horizontal(|ui| {
+        for (name, tab) in [("PiP", Tab::Box), ("Croma", Tab::Key)] {
+            if crate::tab(ui, name, app.pip.tab == tab, None).clicked() {
+                (app.pip.tab, app.pip.pick, app.pip.grip) = (tab, None, None);
+            }
+        }
+        ui.separator();
         for (i, state) in s.pips.iter().enumerate() {
             let lit = if state.on { Some(theme::RED) } else if i == which { Some(theme::BLUE) } else { None };
             if key(ui, Vec2::new(110.0, 40.0), &format!("PiP {}", i + 1), "", lit).clicked() {
@@ -141,6 +162,9 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             }
         }
         ui.separator();
+        if now.config.source == 0 {
+            return;
+        }
         switches(app, ui, which, now, if now.on { "En el aire" } else { "Poner en el aire" }.into(), 150.0);
         if app.pip.picking().is_some() {
             ui.colored_label(theme::WARN, "Esta es la entrada: pulsa sobre el color que hay que quitar.");
@@ -148,10 +172,22 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 app.pip.pick = None;
             }
         } else {
-            ui.add(egui::Label::new(RichText::new("Este es el previo: arrastra el recuadro para moverlo, y su esquina para el tamaño.").color(theme::MUTED)).truncate());
+            let help = match app.pip.tab {
+                Tab::Box => "Arrastra el recuadro para moverlo, y su esquina para el tamaño.",
+                Tab::Key => "Para una persona delante de una tela verde o azul.",
+            };
+            ui.add(egui::Label::new(RichText::new(help).color(theme::MUTED)).truncate());
         }
     });
     if app.pip.which != which {
+        return;
+    }
+    if now.config.source == 0 {
+        app.pip.draft = None;
+        if let Some(source) = choose(ui, &s, which) {
+            app.send(Command::SetPip { pip: which + 1, config: Pip { source, ..now.config.clone() } });
+            app.send(Command::PipPreview { pip: which + 1, on: true });
+        }
         return;
     }
     if let Some((Pick::Auto(since), _)) = app.pip.pick {
@@ -163,6 +199,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             app.warn("No encuentro un fondo verde o azul en esa entrada: prueba con el cuentagotas");
         }
     }
+    let mut remove = false;
     ui.horizontal_top(|ui| {
         let aspect = s.format.width as f32 / s.format.height as f32;
         let room = Vec2::new((ui.available_width() - 340.0).max(200.0), ui.available_height());
@@ -182,7 +219,8 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 (p.key.on, p.key.color, app.pip.pick) = (true, color, None);
             }
         }
-        let picking = app.pip.pick.is_some();
+        // What is not being adjusted cannot be moved by mistake.
+        let still = app.pip.pick.is_some() || app.pip.tab == Tab::Key;
         let place = |p: &Pip| {
             let [x, y, w, h] = p.rect();
             Rect::from_min_size(rect.min + Vec2::new(x, y) * rect.size(), Vec2::new(w, h) * rect.size())
@@ -191,7 +229,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             let r = place(&before);
             if at.distance(r.right_bottom()) < CORNER { Some(Grip::Size) } else { r.contains(at).then_some(Grip::Move) }
         };
-        if response.drag_started() && !picking {
+        if response.drag_started() && !still {
             app.pip.grip = ui.input(|i| i.pointer.press_origin()).and_then(grip_at);
         }
         if response.dragged() {
@@ -208,22 +246,30 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         if response.drag_stopped() || !response.is_pointer_button_down_on() {
             app.pip.grip = None;
         }
-        match app.pip.grip.or_else(|| response.hover_pos().filter(|_| !picking).and_then(grip_at)) {
+        match app.pip.grip.or_else(|| response.hover_pos().filter(|_| !still).and_then(grip_at)) {
             Some(Grip::Size) => ui.set_cursor_icon(CursorIcon::ResizeNwSe),
             Some(Grip::Move) => ui.set_cursor_icon(CursorIcon::Move),
             None => {}
         }
-        if !picking {
+        if !still {
             let r = place(&p);
             painter.rect(r, 0.0, Color32::TRANSPARENT, Stroke::new(1.5, theme::ACCENT), StrokeKind::Outside);
             painter.rect_filled(Rect::from_center_size(r.right_bottom(), Vec2::splat(11.0)), 2.0, theme::ACCENT);
         }
 
-        let pick = &mut app.pip.pick;
+        let (tab, pick) = (app.pip.tab, &mut app.pip.pick);
         ui.vertical(|ui| {
-            egui::ScrollArea::vertical().id_salt("pip-mandos").show(ui, |ui| controls(ui, &s, &mut p, aspect, pick));
+            egui::ScrollArea::vertical().id_salt(("pip-mandos", tab == Tab::Key)).show(ui, |ui| match tab {
+                Tab::Box => remove = controls(ui, &s, &mut p, aspect, which),
+                Tab::Key => cloth(ui, &s, &mut p, pick),
+            });
         });
     });
+    if remove {
+        app.pip.draft = None;
+        app.send(Command::RemovePip { pip: which + 1 });
+        return;
+    }
     p.repair();
     if p != before {
         app.pip.draft = Some((p.clone(), Instant::now()));
@@ -235,18 +281,48 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, pick: &mut Option<(Pick, usize)>) {
-    let title = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).strong().color(theme::MUTED));
-    title(ui, "Imagen");
+/// For an empty one, what it will show.
+fn choose(ui: &mut Ui, s: &State, which: usize) -> Option<usize> {
+    let mut chosen = None;
+    ui.add_space(24.0);
+    ui.heading(format!("El PiP {} está vacío. ¿Qué entrada va dentro?", which + 1));
+    ui.colored_label(theme::MUTED, "Se verá solo en el previo, hasta que lo pongas en el aire.");
+    ui.add_space(8.0);
+    egui::Grid::new("pip-elegir").spacing([8.0, 8.0]).show(ui, |ui| {
+        for (i, input) in s.inputs.iter().enumerate() {
+            let name = if input.config.source == Kind::None { "vacía" } else if input.config.name.is_empty() { "—" } else { &input.config.name };
+            if key(ui, Vec2::new(180.0, 64.0), &(i + 1).to_string(), name, None).clicked() {
+                chosen = Some(i + 1);
+            }
+            if i % 4 == 3 {
+                ui.end_row();
+            }
+        }
+    });
+    chosen
+}
+
+fn title(ui: &mut Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).strong().color(theme::MUTED));
+}
+
+fn source(ui: &mut Ui, s: &State, p: &mut Pip) {
+    title(ui, "Entrada");
     ComboBox::from_id_salt("pip-entrada").width(220.0).selected_text(source_name(s, p.source)).show_ui(ui, |ui| {
         for n in 1..=INPUTS {
             ui.selectable_value(&mut p.source, n, source_name(s, n));
         }
     });
+}
+
+/// Taking the background off.
+fn cloth(ui: &mut Ui, s: &State, p: &mut Pip, pick: &mut Option<(Pick, usize)>) {
+    source(ui, s, p);
     if pick.is_some_and(|k| k.1 != p.source) {
         *pick = None;
     }
-    title(ui, "Croma: quitar el fondo verde o azul");
+    title(ui, "Fondo verde o azul");
     ui.horizontal(|ui| {
         if ui.add(egui::Button::new("Quitar fondo").fill(theme::BLUE)).on_hover_text("Busca solo el color de la tela y lo quita").clicked() {
             *pick = Some((Pick::Auto(Instant::now()), p.source));
@@ -254,28 +330,49 @@ fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, pick: &mut Option<
         if ui.button("Cuentagotas").on_hover_text("Elegir el color pulsando sobre la imagen").clicked() {
             *pick = Some((Pick::Hand, p.source));
         }
-        if p.key.on {
-            ui.color_edit_button_srgb(&mut p.key.color);
-        }
-        ui.checkbox(&mut p.key.on, "Croma");
     });
-    if p.key.on {
+    if !p.key.on {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.label("Color");
+        ui.color_edit_button_srgb(&mut p.key.color);
+        if ui.button("Dejar el fondo").on_hover_text("Sin croma: se vuelve a ver la tela").clicked() {
+            p.key.on = false;
+        }
+    });
+    if p.key.hue().is_none() {
+        ui.colored_label(theme::WARN, "Ese color es casi gris: no se puede quitar");
+    }
+    title(ui, "Afinar");
+    for (v, name, help) in [
+        (&mut p.key.reach, "Quita", "Súbelo si queda fondo; bájalo si se borra parte de la persona."),
+        (&mut p.key.soft, "Suave", "Lo gradual que es el borde: pelo, transparencias."),
+        (&mut p.key.spill, "Limpia", "Quita el reflejo de la tela en la persona."),
+    ] {
+        let mut shown = *v * 100.0;
         ui.horizontal(|ui| {
-            for (v, name, help) in [
-                (&mut p.key.reach, "Quita ", "Súbelo si queda fondo; bájalo si se borra parte de la persona"),
-                (&mut p.key.soft, "Suave ", "Lo gradual que es el borde: pelo, transparencias"),
-                (&mut p.key.spill, "Limpia ", "Quita el reflejo de la tela en la persona"),
-            ] {
-                let mut shown = *v * 100.0;
-                if ui.add(DragValue::new(&mut shown).range(0.0..=100.0).speed(0.3).fixed_decimals(0).prefix(name).suffix(" %")).on_hover_text(help).changed() {
-                    *v = shown / 100.0;
-                }
+            ui.add_sized([52.0, 20.0], egui::Label::new(name));
+            ui.spacing_mut().slider_width = 150.0;
+            if ui.add(egui::Slider::new(&mut shown, 0.0..=100.0).fixed_decimals(0).suffix(" %")).changed() {
+                *v = shown / 100.0;
             }
         });
-        if p.key.hue().is_none() {
-            ui.colored_label(theme::WARN, "Ese color es casi gris: no se puede quitar");
-        }
+        ui.label(RichText::new(help).small().color(theme::MUTED));
     }
+    title(ui, "Tamaño");
+    if ui.button("A pantalla completa").on_hover_text("La persona queda sobre lo que haya en programa").clicked() {
+        whole(p);
+    }
+}
+
+fn whole(p: &mut Pip) {
+    (p.size, p.crop, p.x, p.y) = (1.0, [0.0; 4], 0.0, 0.0);
+}
+
+/// Where it is and what shape it has. True: to be removed.
+fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, which: usize) -> bool {
+    source(ui, s, p);
     title(ui, "Sitio");
     egui::Grid::new("pip-sitios").spacing([6.0, 6.0]).show(ui, |ui| {
         for (i, (name, x, y)) in PLACES.into_iter().enumerate() {
@@ -295,19 +392,20 @@ fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, pick: &mut Option<
         }
         changed
     };
+    title(ui, "Tamaño");
     ui.horizontal(|ui| {
         let mut size = p.size;
-        if percent(&mut size, ui, 5.0..=100.0, "Tamaño ") {
+        if percent(&mut size, ui, 5.0..=100.0, "") {
             p.resize(size, 0.5, 0.5);
-        }
-        if ui.button("Completa").on_hover_text("Toda la pantalla: con croma, la persona queda sobre el programa").clicked() {
-            (p.size, p.crop, p.x, p.y) = (1.0, [0.0; 4], 0.0, 0.0);
         }
         if ui.button("Mitad").on_hover_text("La mitad del ancho: con dos, una al lado de la otra").clicked() {
             p.resize(0.5, 0.5, 0.5);
         }
+        if ui.button("Completa").on_hover_text("Toda la pantalla").clicked() {
+            whole(p);
+        }
     });
-    title(ui, "Forma y recorte");
+    title(ui, "Forma");
     ui.horizontal(|ui| {
         for (name, shape) in SHAPES {
             if ui.button(name).clicked() {
@@ -316,25 +414,30 @@ fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, pick: &mut Option<
             }
         }
     });
-    egui::Grid::new("pip-recorte").spacing([6.0, 6.0]).show(ui, |ui| {
-        for (i, name) in [(0, "Izq. "), (2, "Dcha. "), (1, "Arriba "), (3, "Abajo ")] {
-            percent(&mut p.crop[i], ui, 0.0..=90.0, name);
-            if i >= 2 {
-                ui.end_row();
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new("Recorte, borde y fundido").id_salt("pip-mas").show(ui, |ui| {
+        egui::Grid::new("pip-recorte").spacing([6.0, 6.0]).show(ui, |ui| {
+            for (i, name) in [(0, "Izq. "), (2, "Dcha. "), (1, "Arriba "), (3, "Abajo ")] {
+                percent(&mut p.crop[i], ui, 0.0..=90.0, name);
+                if i >= 2 {
+                    ui.end_row();
+                }
             }
-        }
-    });
-    title(ui, if p.key.on { "Entrada" } else { "Borde y entrada" });
-    ui.horizontal(|ui| {
+        });
+        // Around someone cut out there is none.
         if !p.key.on {
-            percent(&mut p.border, ui, 0.0..=PIP_BORDER_MAX * 100.0, "Borde ");
-            ui.color_edit_button_srgb(&mut p.color);
+            ui.horizontal(|ui| {
+                percent(&mut p.border, ui, 0.0..=PIP_BORDER_MAX * 100.0, "Borde ");
+                ui.color_edit_button_srgb(&mut p.color);
+            });
         }
         let mut seconds = p.ms as f32 / 1000.0;
         if ui.add(DragValue::new(&mut seconds).speed(0.02).range(0.0..=10.0).fixed_decimals(1).prefix("Fundido ").suffix(" s")).on_hover_text("Lo que tarda en entrar y salir").changed() {
             p.ms = (seconds * 1000.0).round() as u32;
         }
     });
+    ui.add_space(12.0);
+    ui.button(RichText::new(format!("Eliminar el PiP {}", which + 1)).color(theme::ERROR)).on_hover_text("Lo deja vacío. Si está en el aire, se va con su fundido").clicked()
 }
 
 #[cfg(test)]

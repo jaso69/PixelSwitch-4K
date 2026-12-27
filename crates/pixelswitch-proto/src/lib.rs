@@ -477,7 +477,7 @@ impl Key {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pip {
-    /// Number of the input.
+    /// Number of the input; 0: none, it is empty.
     pub source: usize,
     /// Where the left top corner of the input would be, and its width, if it were not cropped.
     pub x: f32,
@@ -531,7 +531,7 @@ impl Pip {
 
     /// Within what makes sense, whatever is asked for.
     pub fn repair(&mut self) {
-        if !(1..=INPUTS).contains(&self.source) {
+        if self.source > INPUTS {
             self.source = 1;
         }
         self.size = within(self.size, 0.05, 1.0);
@@ -663,6 +663,8 @@ pub enum Command {
     Pip { pip: usize, on: bool },
     /// Shows it in the preview, to get it ready.
     PipPreview { pip: usize, on: bool },
+    /// Empties it: if it is on air, it goes first as it usually does.
+    RemovePip { pip: usize },
     /// Everything about it: what is not said goes back to what it was at first.
     SetPip { pip: usize, #[serde(flatten)] config: Pip },
     /// Shows that name of the list, or none.
@@ -808,6 +810,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"cmd":"pip","pip":1,"on":true}"#), Command::Pip { pip: 1, on: true });
         assert_eq!(parse(r#"{"cmd":"set_pip","pip":2,"source":3,"size":0.5}"#), Command::SetPip { pip: 2, config: Pip { source: 3, size: 0.5, ..Default::default() } });
+        assert_eq!(parse(r#"{"cmd":"remove_pip","pip":1}"#), Command::RemovePip { pip: 1 });
         let keyed = Pip { key: Key { on: true, color: [0, 0, 255], ..Default::default() }, ..Default::default() };
         assert_eq!(parse(r#"{"cmd":"set_pip","pip":1,"key":{"on":true,"color":[0,0,255]}}"#), Command::SetPip { pip: 1, config: keyed });
         assert_eq!(parse(r#"{"cmd":"load_memory","memory":2}"#), Command::LoadMemory { memory: 2, scene: false });

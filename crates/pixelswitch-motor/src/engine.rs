@@ -340,7 +340,7 @@ impl Engine {
         }
         self.laps.lap("entradas");
         let m = &self.show.mixer;
-        let pips: Vec<_> = m.pips.iter().map(|p| (p.config.source, p.level)).collect();
+        let pips: Vec<_> = m.pips.iter().filter(|p| p.level > 0.0).map(|p| (p.config.source, p.level)).collect();
         self.sound.air(on_air(m.program, m.preview, m.position, &pips, m.ftb_level));
         let (from, to) = (m.program - 1, m.preview - 1);
         self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
@@ -822,17 +822,10 @@ impl Engine {
             Command::Tbar { position } => m.tbar(position)?,
             Command::Ftb => m.ftb = !m.ftb,
             Command::Aux { aux, source } => m.set_aux(aux, source)?,
-            Command::Pip { pip, on } => {
-                let p = m.pip(pip)?;
-                p.on = on;
-                // It was only to get it ready.
-                p.preview = false;
-            }
-            Command::PipPreview { pip, on } => m.pip(pip)?.preview = on,
-            Command::SetPip { pip, mut config } => {
-                config.repair();
-                m.pip(pip)?.config = config;
-            }
+            Command::Pip { pip, on } => m.pip(pip)?.put(on)?,
+            Command::PipPreview { pip, on } => m.pip(pip)?.look(on)?,
+            Command::RemovePip { pip } => m.remove_pip(pip)?,
+            Command::SetPip { pip, config } => m.pip(pip)?.set(config),
             Command::Title { title } => m.titles.put(title)?,
             Command::TitlePreview { title } => m.titles.look(title)?,
             Command::SetTitles { list } => m.titles.set(list)?,
@@ -959,6 +952,10 @@ impl Engine {
                 let dir = config.dir.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
                 if dir.as_ref().is_some_and(|d| !d.starts_with('/')) {
                     return Err("la carpeta tiene que ir con la ruta completa".into());
+                }
+                // Only when it changes: with the folder gone, the quality can still be set.
+                if let Some(d) = dir.as_ref().filter(|d| Some(*d) != self.show.record.dir.as_ref()) {
+                    take::writable(d.as_ref())?;
                 }
                 self.show.record = RecordConfig { dir, mbps: config.mbps.min(200) };
                 self.room = take::room(&self.record_dir()).unwrap_or_default();

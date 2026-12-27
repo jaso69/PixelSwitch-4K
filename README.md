@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.11.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.11.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.12.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.12.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -36,16 +36,16 @@ fábrica no sale por ninguno. Si se desconecta uno, el canal se calla y vuelve s
 ## PiP: una imagen dentro de otra
 
 Dos recuadros por encima del programa, cada uno con la entrada que se quiera: el ponente sobre la
-presentación, o los dos a medias. En la página «PiP y croma» se colocan arrastrándolos sobre el previo, con
+presentación, o los dos a medias. En la página «PiP y croma», pestaña «PiP», se elige su entrada y se colocan arrastrándolos sobre el previo, con
 tamaño, recorte, borde y fundido. «Previo» los enseña solo ahí, para prepararlos sin que salgan; con su
 botón entran en el aire y se quedan aunque cambie el programa.
 
-El sonido de esa entrada, si sigue al vídeo, entra con ella.
+El sonido de esa entrada, si sigue al vídeo, entra con ella. «Eliminar el PiP» lo deja vacío.
 
 ### Croma: quitar el fondo verde o azul
 
-En la misma página, «Quitar fondo» busca solo el color de la tela y lo quita; si no acierta, con
-«Cuentagotas» se pulsa sobre él. Con «Completa», la persona queda sobre lo que haya en programa.
+En la pestaña «Croma» de la misma página, «Quitar fondo» busca solo el color de la tela y lo quita; si no acierta, con
+«Cuentagotas» se pulsa sobre él. Con «A pantalla completa», la persona queda sobre lo que haya en programa.
 Una tela lisa e iluminada por igual ahorra casi todos los ajustes.
 
 ## Presets
@@ -164,7 +164,8 @@ cerrar la ventana con algo en el aire, pregunta si se deja en marcha o se apaga 
 | `pixelswitch motor` | Solo el motor, para equipos dedicados. `--help` enseña sus opciones. |
 | `pixelswitch motor --ventana program` | Además, una señal en una ventana, para pruebas. |
 
-El registro del motor queda en `~/.local/state/pixelswitch/motor.log`.
+El registro del motor queda en `~/.local/state/pixelswitch/motor.log`, y el anterior, a su lado. Cada uno llega a 10 MB
+como mucho, y un aviso que se repite se apunta una vez por minuto, con cuántas veces ha sido.
 
 Una salida también se cierra desde su monitor, con `Alt`+`F4`. Si era la última y la interfaz
 está cerrada, la mesa se apaga.
@@ -195,7 +196,7 @@ TCP, puerto 7410, una orden JSON por línea; el motor contesta con su estado (`"
 printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
-Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `pip`, `pip_preview`, `set_pip`, `save_memory`, `load_memory`, `rename_memory`, `delete_memory`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
+Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `pip`, `pip_preview`, `set_pip`, `remove_pip`, `save_memory`, `load_memory`, `rename_memory`, `delete_memory`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
 `set_input`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `black`.
@@ -234,7 +235,7 @@ Con `pixelswitch motor --escuchar DIRECCIÓN:PUERTO` se fija dónde escucha; des
 - `decklink.rs`: tarjetas de Blackmagic, con el plugin de GStreamer. La salida va al ritmo de la tarjeta. `ring.rs`: imágenes que vuelven de la GPU.
 - `sound.rs`: la mezcla de sonido, en bloques de 10 ms. `feed.rs`: lo que corrige la diferencia entre los relojes de cada dispositivo.
 - `film.rs`: el programa como vídeo, convertido por la GPU. `take.rs`: grabaciones y emisiones, cada una con su codificador.
-- `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto.
+- `output.rs`: un hilo por monitor. `mixer.rs`: la lógica, sin imagen. `control.rs`: el puerto. `log.rs`: el registro.
 - `pixelswitch-hw`: copia de la detección de RPG-Wall (0.1.33). No hay ninguna dependencia de ese proyecto.
 
 ## Licencia

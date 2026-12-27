@@ -133,6 +133,16 @@ pub fn room(dir: &Path) -> Option<u64> {
     Some(s.f_bavail * s.f_frsize / 1_000_000)
 }
 
+/// Whether something can be recorded in `dir`, which may not be there yet: better known
+/// when choosing it than in the middle of the event.
+pub fn writable(dir: &Path) -> Result<(), String> {
+    let there = dir.ancestors().find(|d| d.exists()).unwrap_or(dir);
+    if !there.is_dir() {
+        return Err(format!("{} no es una carpeta", there.display()));
+    }
+    rustix::fs::access(there, rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK).map_err(|_| format!("no se puede escribir en {}: elige otra carpeta", there.display()))
+}
+
 /// Where recordings go if nothing else is said.
 pub fn default_dir() -> PathBuf {
     let videos = gst::glib::user_special_dir(gst::glib::UserDirectory::Videos);
@@ -425,6 +435,13 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_it_can_be_recorded() {
+        let tmp = std::env::temp_dir();
+        assert!(writable(&tmp.join("no/existe todavía")).is_ok());
+        assert!(writable(Path::new("/proc/nada")).is_err() && writable(Path::new("/etc/passwd")).is_err());
+    }
 
     #[test]
     fn rates() {

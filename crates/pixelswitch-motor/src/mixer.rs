@@ -17,9 +17,49 @@ pub struct Layer {
     pub level: f32,
     #[serde(skip)]
     pub preview: bool,
+    /// Empty as soon as it is not seen.
+    #[serde(skip)]
+    going: bool,
 }
 
+/// With an empty one (`source` 0) nothing is on, nor seen: nobody has to look for its input.
 impl Layer {
+    fn remove(&mut self) {
+        (self.on, self.preview, self.going) = (false, false, true);
+    }
+
+    pub fn put(&mut self, on: bool) -> Result<(), String> {
+        self.ready(on)?;
+        self.on = on;
+        // It was only to get it ready.
+        self.preview = false;
+        Ok(())
+    }
+
+    pub fn look(&mut self, on: bool) -> Result<(), String> {
+        self.ready(on)?;
+        self.preview = on;
+        Ok(())
+    }
+
+    fn ready(&mut self, on: bool) -> Result<(), String> {
+        if on && self.config.source == 0 {
+            return Err("ese PiP está vacío: elige su imagen en «PiP y croma»".into());
+        }
+        if on {
+            self.going = false;
+        }
+        Ok(())
+    }
+
+    pub fn set(&mut self, mut config: Pip) {
+        config.repair();
+        if config.source == 0 {
+            return self.remove();
+        }
+        (self.config, self.going) = (config, false);
+    }
+
     /// How much of it is seen in the program, or in the preview (`ahead`), where there
     /// are no fades.
     pub fn seen(&self, ahead: bool) -> f32 {
@@ -161,9 +201,9 @@ impl Default for Mixer {
     }
 }
 
-/// As it is before anyone touches it: not one over the other.
+/// As it is before anyone touches it: empty, and not one over the other.
 fn first(i: usize) -> Layer {
-    let mut config = Pip { source: i + 2, ..Default::default() };
+    let mut config = Pip { source: 0, ..Default::default() };
     config.place(if i == 0 { 1.0 } else { 0.0 }, 1.0);
     Layer { config, ..Default::default() }
 }
@@ -188,6 +228,7 @@ impl Mixer {
         self.pips.extend((self.pips.len()..PIPS).map(first));
         for p in &mut self.pips {
             p.config.repair();
+            p.on &= p.config.source != 0;
         }
         self.titles.list.truncate(TITLES);
         self.titles.style.repair();
@@ -198,11 +239,16 @@ impl Mixer {
         n.checked_sub(1).and_then(|i| self.pips.get_mut(i)).ok_or_else(|| format!("no existe el PiP {n}"))
     }
 
+    pub fn remove_pip(&mut self, n: usize) -> Result<(), String> {
+        self.pip(n)?.remove();
+        Ok(())
+    }
+
     /// What is kept of it: nothing of what is halfway.
     pub fn kept(&self) -> Mixer {
         let mut m = Mixer { position: 0.0, running: false, ftb: false, ftb_level: 0.0, ..self.clone() };
-        for p in &mut m.pips {
-            *p = Layer { config: p.config.clone(), on: p.on, ..Default::default() };
+        for (i, p) in m.pips.iter_mut().enumerate() {
+            *p = if p.going { first(i) } else { Layer { config: p.config.clone(), on: p.on, ..Default::default() } };
         }
         m.titles = Titles { list: m.titles.list, style: m.titles.style, ..Default::default() };
         m.logo = Mark { config: m.logo.config, on: m.logo.on, ..Default::default() };
@@ -216,6 +262,11 @@ impl Mixer {
         let mut new = kept.kept();
         (new.ftb, new.ftb_level) = (self.ftb, self.ftb_level);
         for (new, old) in new.pips.iter_mut().zip(&self.pips) {
+            if new.config.source == 0 && old.level > 0.0 {
+                // To fade out it still has to be something.
+                *new = old.clone();
+                new.remove();
+            }
             new.level = old.level;
         }
         (new.logo.level, new.logo.ready) = (self.logo.level, self.logo.ready);
@@ -293,9 +344,12 @@ impl Mixer {
                 self.swap();
             }
         }
-        for p in &mut self.pips {
+        for (i, p) in self.pips.iter_mut().enumerate() {
             let change = seconds * 1000.0 / p.config.ms.max(1) as f32;
             p.level = if p.on { (p.level + change).min(1.0) } else { (p.level - change).max(0.0) };
+            if p.going && p.level == 0.0 {
+                *p = first(i);
+            }
         }
         self.titles.step(seconds * 1000.0);
         let logo = &mut self.logo;
@@ -320,6 +374,38 @@ mod tests {
 
     fn on_air(m: &Mixer) -> (usize, usize) {
         (m.program, m.preview)
+    }
+
+    #[test]
+    fn a_pip_can_be_removed() {
+        let mut m = Mixer::default();
+        assert!(m.pips[0].put(true).is_err() && m.pips[0].look(true).is_err());
+        let config = Pip { source: 3, ms: 100, ..Default::default() };
+        m.pips[0].set(config.clone());
+        m.pips[0].put(true).unwrap();
+        m.step(0.2);
+        let before = m.kept();
+        m.remove_pip(1).unwrap();
+        // It fades out first, but nobody keeps it.
+        m.step(0.05);
+        assert!(m.pips[0].config.source == 3 && m.pips[0].level > 0.0 && m.kept().pips[0] == first(0));
+        m.step(0.1);
+        assert_eq!(m.pips[0], first(0));
+        // A preset without it takes it off in the same way, and one with it brings it back.
+        let empty = m.kept();
+        m.load(&before, true).unwrap();
+        m.step(0.2);
+        assert!(m.pips[0].level == 1.0 && m.pips[0].config == config);
+        m.load(&empty, true).unwrap();
+        assert!(m.pips[0].level == 1.0 && m.pips[0].config.source == 3 && !m.pips[0].on);
+        m.step(0.2);
+        assert_eq!(m.pips[0], first(0));
+        // Choosing another in the meantime, it stays.
+        m.pips[1].set(config.clone());
+        m.remove_pip(2).unwrap();
+        m.pips[1].set(config.clone());
+        m.step(1.0);
+        assert_eq!(m.pips[1].config, config);
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod files;
 mod film;
 mod gpu;
 mod input;
+mod log;
 mod mixer;
 mod ndi;
 mod output;
@@ -63,6 +64,9 @@ pub struct Args {
     /// Enseña además una señal en una ventana, para pruebas: program, multiview, aux1…
     #[arg(long)]
     ventana: Vec<Bus>,
+    /// The file its output goes to, for it not to grow without end.
+    #[arg(long, hide = true)]
+    registro: Option<PathBuf>,
 }
 
 /// For the thread of the windows.
@@ -214,7 +218,7 @@ pub fn run(args: Args) -> ! {
 }
 
 fn work(args: Args) -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu_hal=error,wgpu_core=warn,naga=warn".into())).init();
+    log::start(args.registro);
     ndi::prepare();
     gstreamer::init()?;
     let path = args.config.map_or_else(show::default_path, Ok)?;

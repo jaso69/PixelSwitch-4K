@@ -47,10 +47,13 @@ fn places() -> Vec<Folder> {
     all
 }
 
-/// The folders, pictures and videos of `dir`; None: of the first place.
+/// The folders, pictures and videos of `dir`, or of the nearest one that is there; None: of
+/// the first place.
 pub fn browse(dir: Option<String>) -> Event {
     let places = places();
     let dir = dir.map(PathBuf::from).filter(|d| d.is_absolute()).or_else(|| places.first().map(|p| p.path.clone().into())).unwrap_or_else(|| "/".into());
+    // The memory stick may have gone, and the recordings' folder is not there until the first.
+    let dir = dir.ancestors().find(|d| d.is_dir()).map(PathBuf::from).unwrap_or(dir);
     let mut entries = Vec::new();
     let mut trouble = None;
     match std::fs::read_dir(&dir) {
@@ -191,7 +194,7 @@ mod tests {
         names.sort_by_key(|n| n.0);
         assert_eq!(names, [("corto.mp4", FileKind::Video), ("logo.PNG", FileKind::Image)]);
         assert!(up.is_some() && trouble.is_none());
-        let Event::Files { trouble, .. } = browse(Some("/no/existe".into())) else { panic!() };
-        assert!(trouble.is_some());
+        let Event::Files { dir, trouble, .. } = browse(Some("/no/existe".into())) else { panic!() };
+        assert!(dir == "/" && trouble.is_none());
     }
 }
