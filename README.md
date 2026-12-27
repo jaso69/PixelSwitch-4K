@@ -6,13 +6,15 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.10.1_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.10.1-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.11.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.11.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
 `scripts/deb.sh` (en la misma versión de Ubuntu a la que van destinados) y `scripts/rpm.sh`
 (en cualquier Linux con docker o podman), y quedan en `dist/`.
+
+El manual de uso está dentro del programa, en «Ayuda» o con `F1` (`crates/pixelswitch-ui/src/ayuda.md`).
 
 En Fedora, los vídeos y cámaras H.264/H.265 pueden necesitar los códecs de
 [RPM Fusion](https://rpmfusion.org/Configuration).
@@ -184,8 +186,6 @@ En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pe
 - Cada monitor muestra la señal que se elija. Se pueden conectar y desconectar en marcha.
 - Una entrada que falla sale en negro con «SIN SEÑAL» y se reintenta sola.
 - Todo se guarda en `~/.config/pixelswitch/pixelswitch.json` y vuelve igual al arrancar.
-
-Pendiente: cifrado del control por red.
 
 ## Control desde otros sistemas
 

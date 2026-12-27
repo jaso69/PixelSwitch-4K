@@ -148,7 +148,7 @@ fn device_label(d: &Device) -> String {
 }
 
 const NO_NDI: &str = "el equipo del motor no tiene NDI";
-const GET_NDI: &str = "Descarga el SDK de NDI para Linux en ndi.video, instala su librería y reinicia la mesa. Está explicado en el README.";
+const GET_NDI: &str = "Descarga el SDK de NDI para Linux en ndi.video, instala su librería y reinicia la mesa. Está explicado en «Ayuda», en «NDI y DeckLink».";
 
 fn complete(k: &Kind) -> bool {
     match k {

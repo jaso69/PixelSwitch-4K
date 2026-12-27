@@ -3,6 +3,7 @@
 //! engine says, so there may be several at once.
 
 mod files;
+mod help;
 mod memory;
 mod motor;
 mod net;
@@ -33,7 +34,22 @@ enum Page {
     Outputs,
     Surface,
     Take,
+    Help,
 }
+
+/// The sections of the help have the same names.
+const PAGES: [(&str, Page); 10] = [
+    ("Mesa", Page::Mixer),
+    ("PiP y croma", Page::Pip),
+    ("Rótulos", Page::Titles),
+    ("Presets", Page::Memories),
+    ("Entradas", Page::Inputs),
+    ("Sonido", Page::Sound),
+    ("Salidas y formato", Page::Outputs),
+    ("Mandos", Page::Surface),
+    ("Grabar y emitir", Page::Take),
+    ("Ayuda", Page::Help),
+];
 
 pub struct App {
     link: Link,
@@ -72,6 +88,9 @@ pub struct App {
     pub asking_stop: bool,
     message: Option<(String, Instant)>,
     page: Page,
+    /// The one the help was opened from.
+    before: Page,
+    help: help::Reader,
     drawer: Drawer,
     /// The lever goes back and forth, as a real one: which end is the start now.
     lever_up: bool,
@@ -162,6 +181,8 @@ fn main() -> anyhow::Result<()> {
                 asking_stop: false,
                 message: None,
                 page: Page::Mixer,
+                before: Page::Mixer,
+                help: Default::default(),
                 drawer: Drawer::Pip,
                 lever_up: false,
                 lever: None,
@@ -301,21 +322,44 @@ impl App {
         }
     }
 
+    fn go(&mut self, page: Page) {
+        self.pip.stop_picking();
+        self.surface.status.lock().unwrap().learning = false;
+        if page == Page::Help {
+            if self.page != Page::Help {
+                self.before = self.page;
+                // With the mixer not going, what to do about it.
+                let name = if self.state.is_none() { "Si algo falla" } else { PAGES.iter().find(|p| p.1 == self.page).map_or("", |p| p.0) };
+                self.help.open(name);
+            }
+            self.page = page;
+            return;
+        }
+        // Back from the help, what was half written is still there.
+        if self.page != Page::Help || self.before != page {
+            self.drafts = Default::default();
+            self.take = None;
+            self.password.clear();
+        }
+        self.page = page;
+        if matches!(page, Page::Inputs | Page::Sound) {
+            self.send(Command::Scan);
+        }
+    }
+
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (name, page) in [("Mesa", Page::Mixer), ("PiP y croma", Page::Pip), ("Rótulos", Page::Titles), ("Presets", Page::Memories), ("Entradas", Page::Inputs), ("Sonido", Page::Sound), ("Salidas y formato", Page::Outputs), ("Mandos", Page::Surface), ("Grabar y emitir", Page::Take)] {
+            // In a narrow window, closer together: what is recording and the warnings have to fit.
+            let usual = (ui.spacing().item_spacing.x, ui.spacing().button_padding.x);
+            if ui.available_width() < 1400.0 {
+                (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x) = (4.0, 7.0);
+            }
+            for (name, page) in PAGES {
                 if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
-                    self.page = page;
-                    self.drafts = Default::default();
-                    self.take = None;
-                    self.pip.stop_picking();
-                    self.password.clear();
-                    self.surface.status.lock().unwrap().learning = false;
-                    if matches!(page, Page::Inputs | Page::Sound) {
-                        self.send(Command::Scan);
-                    }
+                    self.go(page);
                 }
             }
+            (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x) = usual;
             ui.separator();
             if let Some((m, _)) = &self.message {
                 ui.colored_label(theme::WARN, m);
@@ -588,11 +632,19 @@ impl eframe::App for App {
         self.close(&ctx);
         files::window(self, &ctx);
         if !self.closing {
+            if ctx.input(|i| i.key_pressed(Key::F1)) {
+                self.go(if self.page == Page::Help { self.before } else { Page::Help });
+            }
             self.shortcuts(&ctx);
         }
         ctx.request_repaint_after(Duration::from_millis(500));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(12.0)).show(ui, |ui| {
             self.header(ui);
+            // Before anything else: it is needed most when the engine does not start.
+            if self.page == Page::Help {
+                self.help.page(ui);
+                return;
+            }
             if self.state.is_none() && self.motor.as_ref().is_some_and(|m| m.off()) {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.4);
@@ -629,6 +681,7 @@ impl eframe::App for App {
                 Page::Outputs => setup::outputs(self, ui),
                 Page::Surface => surface::page::page(self, ui),
                 Page::Take => take::page(self, ui),
+                Page::Help => {}
             }
         });
     }
