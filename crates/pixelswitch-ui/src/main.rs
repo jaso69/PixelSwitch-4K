@@ -476,7 +476,7 @@ impl App {
 
     fn mixer(&mut self, ui: &mut Ui) {
         let Some(s) = self.state.clone() else { return };
-        let keys = 262.0;
+        let keys = 328.0;
         let room = ui.available_size();
         let aspect = s.format.width as f32 / s.format.height as f32;
         let height = (room.y - keys).max(150.0).min(room.x / aspect);
@@ -498,6 +498,7 @@ impl App {
             let side = 330.0;
             let width = ((ui.available_width() - side - 90.0) / INPUTS as f32 - 8.0).clamp(48.0, 110.0);
             ui.vertical(|ui| {
+                self.sending(ui, &s, width);
                 for (name, color, on) in [("PGM", theme::RED, s.program), ("PVW", theme::GREEN, s.preview)] {
                     ui.horizontal(|ui| {
                         ui.add_sized([56.0, 58.0], egui::Label::new(RichText::new(name).strong().color(theme::MUTED)));
@@ -518,6 +519,35 @@ impl App {
                 self.tbar(ui, &s);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| self.transition(ui, &s));
             });
+        });
+    }
+
+    /// Which auxiliary is sent, and by where.
+    fn sending(&mut self, ui: &mut Ui, s: &State, width: f32) {
+        ui.horizontal(|ui| {
+            ui.add_sized([56.0, 58.0], egui::Label::new(RichText::new("AUX").strong().color(theme::MUTED)));
+            for (i, bus) in s.aux.iter().enumerate() {
+                let n = i + 1;
+                let lost = matches!(bus, Bus::Input(k) if s.inputs.get(k - 1).is_some_and(|i| i.signal == Signal::Lost));
+                let name = if lost { "SIN SEÑAL".into() } else { setup::bus_name(*bus, s) };
+                if key(ui, Vec2::new(width, 58.0), &format!("AUX {n}"), &name, (s.sent == n).then_some(theme::RED)).clicked() {
+                    self.send(Command::SendAux { aux: n });
+                }
+            }
+            let mut by: Vec<String> = s.outputs.iter().filter(|o| o.bus == Some(Bus::Sent)).map(|o| {
+                let name = o.name.as_ref().unwrap_or(&o.monitor);
+                if o.connected { name.clone() } else { format!("{name} (desconectado)") }
+            }).collect();
+            if s.ndi_outputs.contains(&Bus::Sent) {
+                by.push("NDI".into());
+            }
+            if by.is_empty() {
+                if ui.button("Elegir por dónde sale…").on_hover_text("En «Salidas y formato», pon «AUX (botones)» en un monitor o por NDI").clicked() {
+                    self.go(Page::Outputs);
+                }
+            } else {
+                ui.add(egui::Label::new(RichText::new(format!("Sale por {}", by.join(", "))).color(theme::MUTED)).truncate());
+            }
         });
     }
 

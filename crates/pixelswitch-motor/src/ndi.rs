@@ -82,6 +82,7 @@ fn name(bus: Bus) -> String {
         Bus::Preview => "PixelSwitch Previo".into(),
         Bus::Multiview => "PixelSwitch Multiview".into(),
         Bus::Aux(n) => format!("PixelSwitch AUX {n}"),
+        Bus::Sent => "PixelSwitch AUX".into(),
         Bus::Input(n) => format!("PixelSwitch Entrada {n}"),
         Bus::Black => "PixelSwitch Negro".into(),
     }

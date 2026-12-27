@@ -358,7 +358,7 @@ impl Engine {
             Bus::Preview if self.dressed() => &self.ahead,
             Bus::Preview => &self.slots[self.show.mixer.preview - 1].picture.target,
             Bus::Input(n) => self.slots.get(n.wrapping_sub(1)).map_or(&self.black, |s| &s.picture.target),
-            Bus::Black | Bus::Aux(_) => &self.black,
+            Bus::Black | Bus::Aux(_) | Bus::Sent => &self.black,
         }
     }
 
@@ -768,6 +768,7 @@ impl Engine {
             ftb: m.ftb,
             ftb_level: m.ftb_level,
             aux: m.aux.clone(),
+            sent: m.sent,
             pips: m.pips.iter().map(Layer::state).collect(),
             titles: m.titles.state(),
             logo: m.logo.state(self.art.get(&caption::Slot::Logo).and_then(|a| a.trouble.clone())),
@@ -868,6 +869,7 @@ impl Engine {
             Command::Tbar { position } => m.tbar(position)?,
             Command::Ftb => m.ftb = !m.ftb,
             Command::Aux { aux, source } => m.set_aux(aux, source)?,
+            Command::SendAux { aux } => m.send_aux(aux)?,
             Command::Pip { pip, on } => m.pip(pip)?.put(on)?,
             Command::PipPreview { pip, on } => m.pip(pip)?.look(on)?,
             Command::RemovePip { pip } => m.remove_pip(pip)?,

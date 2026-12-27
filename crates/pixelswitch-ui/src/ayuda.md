@@ -48,7 +48,18 @@ Las de mezclar solo funcionan en la página **Mesa**.
 **PiP**, **Rótulos y logo**, **Presets** y **AUX** tienen a mano lo que se usa en directo. Un punto rojo avisa de que ahí hay algo en el aire; uno verde, de que está solo en previo.
 
 ## Auxiliares (AUX)
-Son cuatro señales aparte del programa: para un monitor de escenario, una pantalla lateral o una sala contigua. En la pestaña **AUX** se elige qué lleva cada una, y en **Salidas y formato**, por qué monitor sale.
+Son cuatro señales aparte del programa. En la pestaña **AUX** de debajo se elige qué lleva cada una: una cámara, el portátil, el programa…
+
+## Enviar a Teams con los botones AUX
+Los cuatro botones **AUX** de encima de PGM eligen cuál de esas señales sale hacia otro equipo, por ejemplo el PC de la videollamada. La que sale está en rojo, y cambia al momento sin tocar el programa.
+1. En la pestaña **AUX**, elige qué lleva cada uno.
+2. En **Salidas y formato**, pon **AUX (botones)** en el monitor o la tarjeta que va al otro equipo, o márcala en NDI.
+3. En la **Mesa**, pulsa **AUX 1** a **AUX 4**.
+
+El sonido no cambia con ellos. Los presets pueden cambiar lo que lleva cada uno, pero no cuál está pulsado.
+
+## Un AUX siempre por la misma salida
+Para un monitor de escenario, una pantalla lateral o una sala contigua: en **Salidas y formato**, elige **AUX 1**, **AUX 2**… en vez de **AUX (botones)**. Así no le afectan los botones.
 
 # PiP y croma
 
@@ -137,7 +148,7 @@ La entrada queda en negro con «SIN SEÑAL» y se reintenta sola: no hay que hac
 ## Cuándo suena cada canal
 - **VÍDEO:** cuando su entrada está en el aire, y se funde con ella. También si entra en un PiP.
 - **SIEMPRE:** no depende de la imagen.
-- **NO:** callado.
+- **NO:** en silencio.
 
 **EXT 1** y **EXT 2** no tienen imagen: son para un micro o la mesa de sonido de la sala.
 

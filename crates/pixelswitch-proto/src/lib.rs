@@ -31,7 +31,7 @@ pub const NAME_CHARS: usize = 40;
 /// Widest border, as a fraction of the height.
 pub const PIP_BORDER_MAX: f32 = 0.05;
 
-/// A picture that can be sent somewhere. In JSON: `"program"`, `"input3"`, `"aux1"`…
+/// A picture that can be sent somewhere. In JSON: `"program"`, `"input3"`, `"aux1"`, `"aux"`…
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Bus {
@@ -41,6 +41,8 @@ pub enum Bus {
     Multiview,
     Input(usize),
     Aux(usize),
+    /// The auxiliary chosen with the buttons.
+    Sent,
 }
 
 impl fmt::Display for Bus {
@@ -52,6 +54,7 @@ impl fmt::Display for Bus {
             Bus::Multiview => f.write_str("multiview"),
             Bus::Input(n) => write!(f, "input{n}"),
             Bus::Aux(n) => write!(f, "aux{n}"),
+            Bus::Sent => f.write_str("aux"),
         }
     }
 }
@@ -66,6 +69,7 @@ impl FromStr for Bus {
             "program" => Some(Bus::Program),
             "preview" => Some(Bus::Preview),
             "multiview" => Some(Bus::Multiview),
+            "aux" => Some(Bus::Sent),
             _ => match (s.strip_prefix("input"), s.strip_prefix("aux")) {
                 (Some(n), _) => number(n, INPUTS).map(Bus::Input),
                 (_, Some(n)) => number(n, AUXES).map(Bus::Aux),
@@ -606,6 +610,9 @@ pub struct State {
     pub ftb: bool,
     pub ftb_level: f32,
     pub aux: Vec<Bus>,
+    /// The auxiliary that comes out by `Bus::Sent`.
+    #[serde(default)]
+    pub sent: usize,
     #[serde(default)]
     pub pips: Vec<PipState>,
     #[serde(default)]
@@ -662,6 +669,8 @@ pub enum Command {
     /// Fade to black, or back.
     Ftb,
     Aux { aux: usize, source: Bus },
+    /// Which of them comes out by `Bus::Sent`.
+    SendAux { aux: usize },
     /// Puts a picture in picture on air, or takes it off. 1 or 2.
     Pip { pip: usize, on: bool },
     /// Shows it in the preview, to get it ready.
@@ -772,7 +781,7 @@ mod tests {
 
     #[test]
     fn buses_as_text() {
-        for b in [Bus::Black, Bus::Program, Bus::Preview, Bus::Multiview, Bus::Input(8), Bus::Aux(4)] {
+        for b in [Bus::Black, Bus::Program, Bus::Preview, Bus::Multiview, Bus::Input(8), Bus::Aux(4), Bus::Sent] {
             assert_eq!(b.to_string().parse(), Ok(b));
         }
         for bad in ["input0", "input9", "aux5", "input", "pgm", ""] {

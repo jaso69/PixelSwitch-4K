@@ -182,6 +182,8 @@ pub struct Mixer {
     pub effect: Effect,
     pub ms: u32,
     pub aux: Vec<Bus>,
+    /// The one of them that comes out by `Bus::Sent`.
+    pub sent: usize,
     pub pips: Vec<Layer>,
     pub titles: Titles,
     pub logo: Mark,
@@ -197,7 +199,7 @@ pub struct Mixer {
 
 impl Default for Mixer {
     fn default() -> Mixer {
-        Mixer { program: 1, preview: 2, effect: Effect::Mix, ms: 1000, aux: vec![Bus::Program; AUXES], pips: (0..PIPS).map(first).collect(), titles: Titles::default(), logo: Mark::default(), position: 0.0, running: false, ftb: false, ftb_level: 0.0 }
+        Mixer { program: 1, preview: 2, effect: Effect::Mix, ms: 1000, aux: vec![Bus::Program; AUXES], sent: 1, pips: (0..PIPS).map(first).collect(), titles: Titles::default(), logo: Mark::default(), position: 0.0, running: false, ftb: false, ftb_level: 0.0 }
     }
 }
 
@@ -220,9 +222,12 @@ impl Mixer {
         self.ms = self.ms.min(MAX_MS);
         self.aux.resize(AUXES, Bus::Program);
         for a in &mut self.aux {
-            if matches!(a, Bus::Aux(_)) {
+            if matches!(a, Bus::Aux(_) | Bus::Sent) {
                 *a = Bus::Program;
             }
+        }
+        if !(1..=AUXES).contains(&self.sent) {
+            self.sent = 1;
         }
         self.pips.truncate(PIPS);
         self.pips.extend((self.pips.len()..PIPS).map(first));
@@ -261,6 +266,8 @@ impl Mixer {
         self.idle()?;
         let mut new = kept.kept();
         (new.ftb, new.ftb_level) = (self.ftb, self.ftb_level);
+        // Presets say what each auxiliary has; which one is sent is only changed by hand.
+        new.sent = self.sent;
         for (new, old) in new.pips.iter_mut().zip(&self.pips) {
             if new.config.source == 0 && old.level > 0.0 {
                 // To fade out it still has to be something.
@@ -329,10 +336,18 @@ impl Mixer {
     }
 
     pub fn set_aux(&mut self, n: usize, source: Bus) -> Result<(), String> {
-        if matches!(source, Bus::Aux(_)) {
+        if matches!(source, Bus::Aux(_) | Bus::Sent) {
             return Err("un auxiliar no puede tomar la señal de otro".into());
         }
         *n.checked_sub(1).and_then(|i| self.aux.get_mut(i)).ok_or_else(|| format!("no existe el auxiliar {n}"))? = source;
+        Ok(())
+    }
+
+    pub fn send_aux(&mut self, n: usize) -> Result<(), String> {
+        if !(1..=AUXES).contains(&n) {
+            return Err(format!("no existe el auxiliar {n}"));
+        }
+        self.sent = n;
         Ok(())
     }
 
@@ -363,6 +378,7 @@ impl Mixer {
     pub fn resolve(&self, bus: Bus) -> Bus {
         match bus {
             Bus::Aux(n) => self.aux.get(n.wrapping_sub(1)).copied().unwrap_or(Bus::Black),
+            Bus::Sent => self.resolve(Bus::Aux(self.sent)),
             b => b,
         }
     }
@@ -545,13 +561,19 @@ mod tests {
         assert!(m.set_aux(0, Bus::Program).is_err() && m.set_aux(5, Bus::Program).is_err() && m.set_aux(1, Bus::Aux(2)).is_err());
         m.set_aux(2, Bus::Input(4)).unwrap();
         assert_eq!(m.resolve(Bus::Aux(2)), Bus::Input(4));
+        assert_eq!(m.resolve(Bus::Sent), Bus::Program);
+        m.send_aux(2).unwrap();
+        assert_eq!(m.resolve(Bus::Sent), Bus::Input(4));
+        assert!(m.send_aux(0).is_err() && m.send_aux(5).is_err() && m.set_aux(1, Bus::Sent).is_err());
+        m.load(&Mixer::default(), true).unwrap();
+        assert_eq!((m.sent, m.resolve(Bus::Sent)), (2, Bus::Program));
     }
 
     #[test]
     fn repairs_settings() {
-        let mut m: Mixer = serde_json::from_str(r#"{"program":40,"aux":["aux1"]}"#).unwrap();
+        let mut m: Mixer = serde_json::from_str(r#"{"program":40,"aux":["aux1","aux"],"sent":7}"#).unwrap();
         m.repair();
-        assert_eq!((m.program, m.aux), (1, vec![Bus::Program; AUXES]));
+        assert_eq!((m.program, m.aux, m.sent), (1, vec![Bus::Program; AUXES], 1));
     }
 
     #[test]

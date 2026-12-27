@@ -32,6 +32,7 @@ pub fn bus_name(bus: Bus, s: &State) -> String {
         Bus::Preview => "Previo".into(),
         Bus::Multiview => "Multiview".into(),
         Bus::Aux(n) => format!("AUX {n}"),
+        Bus::Sent => "AUX (botones)".into(),
         Bus::Input(n) => match s.inputs.get(n - 1).map(|i| i.config.name.as_str()).unwrap_or("") {
             "" => format!("Entrada {n}"),
             name => format!("{n} · {name}"),
@@ -42,6 +43,7 @@ pub fn bus_name(bus: Bus, s: &State) -> String {
 fn buses(aux: bool) -> Vec<Bus> {
     let mut all = vec![Bus::Program, Bus::Preview, Bus::Multiview];
     if aux {
+        all.push(Bus::Sent);
         all.extend((1..=AUXES).map(Bus::Aux));
     }
     all.extend((1..=INPUTS).map(Bus::Input));
@@ -320,8 +322,8 @@ fn screens(app: &mut App, ui: &mut Ui, s: &State) {
     ui.heading("Salidas por NDI®");
     ui.label(RichText::new("Los demás equipos de la red las ven como «PixelSwitch Programa», «PixelSwitch AUX 1»… NDI® es una marca registrada de Vizrt NDI AB.").small().color(theme::MUTED));
     if s.ndi.is_some() {
-        ui.horizontal(|ui| {
-            for bus in [Bus::Program, Bus::Preview, Bus::Multiview].into_iter().chain((1..=AUXES).map(Bus::Aux)) {
+        ui.horizontal_wrapped(|ui| {
+            for bus in [Bus::Program, Bus::Preview, Bus::Multiview, Bus::Sent].into_iter().chain((1..=AUXES).map(Bus::Aux)) {
                 let mut on = s.ndi_outputs.contains(&bus);
                 if ui.checkbox(&mut on, bus_name(bus, s)).changed() {
                     app.send(Command::SetNdi { bus, on });

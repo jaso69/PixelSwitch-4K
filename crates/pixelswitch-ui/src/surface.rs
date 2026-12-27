@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use pixelswitch_proto::{AudioChannel, AudioMode, CHANNELS, Command, Effect, INPUTS, Kind, PIPS, Signal, State};
+use pixelswitch_proto::{AUXES, AudioChannel, AudioMode, CHANNELS, Command, Effect, INPUTS, Kind, PIPS, Signal, State};
 use serde::{Deserialize, Serialize};
 
 use crate::sound::{level_at, place};
@@ -43,6 +43,7 @@ pub enum Action {
     Page,
     Preview(usize),
     Program(usize),
+    Aux(usize),
     Cut,
     Auto,
     Tbar,
@@ -70,6 +71,7 @@ impl Action {
         let mut a = vec![Nothing, Page, Cut, Auto, Tbar, Ftb];
         a.extend((1..=INPUTS).map(Preview));
         a.extend((1..=INPUTS).map(Program));
+        a.extend((1..=AUXES).map(Aux));
         a.extend(pixelswitch_proto::Effect::ALL.map(Effect));
         a.extend((1..=PIPS).flat_map(|n| [Pip(n), PipPreview(n)]));
         a.extend([TitleAir, TitlePrevious, TitleNext, Logo]);
@@ -85,6 +87,7 @@ impl Action {
             Action::Page => "Más teclas".into(),
             Action::Preview(n) => format!("Previo: entrada {n}"),
             Action::Program(n) => format!("Programa: entrada {n}"),
+            Action::Aux(n) => format!("Enviar AUX {n}"),
             Action::Cut => "CUT".into(),
             Action::Auto => "AUTO".into(),
             Action::Tbar => "Palanca de transición".into(),
@@ -339,6 +342,7 @@ impl Hub {
             Action::Nothing | Action::Page | Action::Tbar | Action::Gain(_) | Action::Master => return,
             Action::Preview(input) => Command::Preview { input },
             Action::Program(input) => Command::Program { input },
+            Action::Aux(aux) => Command::SendAux { aux },
             Action::Cut => Command::Cut,
             Action::Auto => Command::Auto,
             Action::Ftb => Command::Ftb,
@@ -472,6 +476,7 @@ impl Hub {
                 let empty = i.config.source == Kind::None;
                 face(&n.to_string(), if name.is_empty() && !empty { "Entrada" } else { name }, if on { color } else if empty { DIM } else { DARK })
             }
+            Action::Aux(n) => s.aux.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |b| face(&format!("AUX {n}"), &crate::setup::bus_name(*b, s), when(s.sent == n, RED))),
             Action::Cut => face("CUT", "", DARK),
             Action::Auto => face("AUTO", "", when(s.running, RED)),
             Action::Tbar => face("Palanca", "", when(s.position > 0.0, RED)),
@@ -504,7 +509,7 @@ impl Hub {
             Action::Gain(n) => s.audio.channels.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |c| face(&self.channel(n), &decibels(c.gain_db), DARK)),
             Action::Mute(n) => s.audio.channels.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |c| face(&self.channel(n), if c.mode == AudioMode::Off { "SIN SONIDO" } else { "suena" }, when(c.mode == AudioMode::Off, RED))),
             Action::Master => face("General", &decibels(s.audio.master_db), when(s.audio.mute, RED)),
-            Action::MuteAll => face("Sonido", if s.audio.mute { "CALLADO" } else { "suena" }, when(s.audio.mute, RED)),
+            Action::MuteAll => face("Sonido", if s.audio.mute { "SILENCIO" } else { "suena" }, when(s.audio.mute, RED)),
         }
     }
 
