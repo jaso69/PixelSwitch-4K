@@ -361,20 +361,29 @@ impl App {
             }
             (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x) = usual;
             ui.separator();
-            if let Some((m, _)) = &self.message {
-                ui.colored_label(theme::WARN, m);
-            }
-            let Some(s) = &self.state else { return };
-            let room = ui.available_width() - if s.record.on || s.stream.on { 200.0 } else { 0.0 };
+            let room = ui.available_width();
+            // First what has to be always seen, and the message in what is left.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let slow = s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0;
-                ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, if room > 400.0 { format!("{} · {:.1} fps · {} perdidos", s.format, s.stats.fps, s.stats.lost) } else { format!("{:.1} fps", s.stats.fps) })
-                    .on_hover_text(format!("{} · {} perdidos\n{}\n{} ms por fotograma, {} el peor", s.format, s.stats.lost, s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms));
-                if room > 200.0 {
-                    sound::small_meter(ui, &self.meters, s.audio.mute);
+                if let Some(s) = &self.state {
+                    let both = s.record.on && s.stream.on;
+                    let busy = if both { 300.0 } else if s.record.on || s.stream.on { 180.0 } else { 0.0 };
+                    let slow = s.stats.lost_now > 0 || (s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0);
+                    let lost = format!("{} perdidos", s.stats.lost_now);
+                    let text = if room - busy > 420.0 { format!("{} · {:.1} fps · {lost}", s.format, s.stats.fps) } else { format!("{:.1} fps", s.stats.fps) };
+                    ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, text).on_hover_text(format!(
+                        "{}\n{lost} en el último minuto, {} desde que se abrió la mesa\n{}\n{} ms por fotograma, {} el peor",
+                        s.format, s.stats.lost, s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms
+                    ));
+                    // Always, and above all while recording: it is how it is known that there is sound.
+                    sound::small_meter(ui, &self.meters, s.audio.mute, if room - busy > 200.0 { 110.0 } else { 60.0 });
+                    if take::lights(ui, s, both && room < 480.0) {
+                        self.page = Page::Take;
+                    }
                 }
-                if take::lights(ui, s) {
-                    self.page = Page::Take;
+                if let Some((m, _)) = &self.message {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(m).color(theme::WARN)).truncate()).on_hover_text(m);
+                    });
                 }
             });
         });

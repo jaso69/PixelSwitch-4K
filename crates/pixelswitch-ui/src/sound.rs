@@ -53,8 +53,8 @@ fn color(db: f32) -> Color32 {
 }
 
 /// The mix's level, small, for the header.
-pub fn small_meter(ui: &mut Ui, meters: &Meters, mute: bool) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(110.0, 14.0), Sense::hover());
+pub fn small_meter(ui: &mut Ui, meters: &Meters, mute: bool, width: f32) {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 14.0), Sense::hover());
     let painter = ui.painter_at(rect);
     for (side, db) in meters.level(MASTER).into_iter().enumerate() {
         let row = Rect::from_min_size(rect.min + Vec2::new(0.0, side as f32 * 7.5), Vec2::new(rect.width(), 6.0));

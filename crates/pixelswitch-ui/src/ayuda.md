@@ -197,6 +197,7 @@ Grabar y emitir piden mantener la tecla un segundo.
 ## Grabar
 **GRABAR** guarda el programa con su sonido en MP4. Va a la carpeta de vídeos, dentro de PixelSwitch, o a la que se elija en **Elegir carpeta…**, donde también se puede crear una nueva.
 
+- Mira que se mueva el vúmetro de arriba a la derecha: si no se mueve, no hay sonido que grabar.
 - Si se va la luz, se pierden solo los últimos segundos.
 - Con menos de 500 MB libres, la grabación se cierra sola.
 - Para grabar en una memoria USB, mejor con formato exFAT: en FAT32 ningún fichero puede pasar de 4 GB.
@@ -244,14 +245,15 @@ Las entradas salen en **Entradas**, en **Capturadora**. Las salidas, en **Salida
 
 ## No suena
 1. En **Sonido**, comprueba que hay marcado un dispositivo de salida y que **SILENCIO** está apagado.
-2. Si el medidor del canal no se mueve, no le llega sonido: elige otro dispositivo abajo del todo del canal.
-3. Si se mueve pero no se oye, puede estar en **VÍDEO** con su entrada fuera del aire, o en **NO**.
+2. Las webcams y las imágenes no traen sonido. Para un micro, elígelo en **EXT 1** y ponlo en **SÍ**.
+3. Si el medidor del canal no se mueve, no le llega sonido: elige otro dispositivo abajo del todo del canal.
+4. Si se mueve pero no se oye, puede estar en **VÍDEO** con su entrada fuera del aire, o en **NO**.
 
 ## La capturadora no aparece
 Pulsa **Buscar capturadoras**. Si sigue sin estar, prueba otro puerto USB, mejor uno USB 3, y cierra los programas que puedan estar usándola.
 
 ## Va a tirones
-Arriba a la derecha están los fotogramas por segundo y los perdidos. Si se ponen en naranja, el equipo no da abasto: baja el formato de la mesa, o quita entradas que no uses.
+Arriba a la derecha están los fotogramas por segundo y los perdidos en el último minuto; con el ratón encima sale el total. Si se ponen en naranja, el equipo no da abasto: baja el formato de la mesa, o quita entradas que no uses.
 
 ## Un vídeo o una cámara no se abre
 En Fedora, los de H.264 y H.265 pueden necesitar los códecs de RPM Fusion.

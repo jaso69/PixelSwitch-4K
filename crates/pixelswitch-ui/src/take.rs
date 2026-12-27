@@ -41,14 +41,15 @@ fn status(t: &TakeState, live: &str) -> (Color32, String) {
 }
 
 /// In the header, while there is something going on. True: it was clicked.
-pub fn lights(ui: &mut Ui, s: &State) -> bool {
+/// `tight`: there is little room.
+pub fn lights(ui: &mut Ui, s: &State, tight: bool) -> bool {
     let mut clicked = false;
     for (t, name) in [(&s.stream, "EN DIRECTO"), (&s.record, "REC")] {
         if !t.on {
             continue;
         }
         let ok = t.live && t.trouble.is_none();
-        let text = if ok { format!("{name} {}", clock(t.seconds)) } else { format!("{name} …") };
+        let text = if ok && tight { name.into() } else if ok { format!("{name} {}", clock(t.seconds)) } else { format!("{name} …") };
         let button = egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(if ok { theme::RED } else { theme::WARN.gamma_multiply(0.6) });
         clicked |= ui.add(button).on_hover_text(status(t, "en marcha").1).clicked();
     }

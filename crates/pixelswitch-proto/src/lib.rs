@@ -273,6 +273,9 @@ pub struct Stats {
     pub worst_ms: f64,
     /// Frames not made on time since the engine started.
     pub lost: u64,
+    /// Those of the last minute.
+    #[serde(default)]
+    pub lost_now: u64,
     pub gpu: String,
 }
 

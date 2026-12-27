@@ -1,7 +1,7 @@
 //! The engine's loop: at the mixer's own steady pace it takes what the inputs have,
 //! mixes it and leaves it for the outputs. Nothing here waits for anybody.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
@@ -36,6 +36,8 @@ const METER_FPS: f64 = 20.0;
 const PENDING: usize = 3;
 /// A frame that takes this long is worth an explanation in the log.
 const SLOW: Duration = Duration::from_millis(100);
+/// How often lost frames are written down, while there are any.
+const TOLD: Duration = Duration::from_secs(10);
 const SAVE_AFTER: Duration = Duration::from_millis(500);
 
 const RED: [f32; 4] = [0.9, 0.1, 0.1, 1.0];
@@ -87,6 +89,46 @@ impl Laps {
 }
 
 type Label = (wgpu::BindGroup, u32, u32);
+
+/// Frames not made on time, to say when it was and what took so long.
+#[derive(Default)]
+struct Losses {
+    /// By seconds, those of the last minute, with how many there were in all.
+    minute: VecDeque<(Instant, u64)>,
+    /// How many were already written down, and when.
+    told: u64,
+    when: Option<Instant>,
+    /// The slowest frame since then.
+    worst: (Duration, Vec<(&'static str, Duration)>),
+}
+
+impl Losses {
+    fn frame(&mut self, took: Duration, laps: &[(&'static str, Duration)]) {
+        if took > self.worst.0 {
+            self.worst = (took, laps.to_vec());
+        }
+    }
+
+    /// Every second. Those of the last minute, and what has to be written down.
+    fn second(&mut self, all: u64, now: Instant) -> (u64, Option<String>) {
+        while self.minute.len() > 1 && self.minute.front().is_some_and(|m| now.duration_since(m.0) > Duration::from_secs(60)) {
+            self.minute.pop_front();
+        }
+        let recent = all - self.minute.front().map_or(0, |m| m.1);
+        self.minute.push_back((now, all));
+        let mut text = None;
+        if self.when.is_none_or(|w| now.duration_since(w) >= TOLD) {
+            let new = all - self.told;
+            if new > 0 || self.worst.0 > SLOW {
+                let laps: Vec<String> = self.worst.1.iter().filter(|l| l.1 >= Duration::from_millis(1)).map(|(what, took)| format!("{what} {took:.0?}")).collect();
+                text = Some(format!("{new} fotogramas perdidos ({all} en total); el más lento, {:.0?} ({})", self.worst.0, laps.join(", ")));
+                (self.told, self.when) = (all, Some(now));
+            }
+            self.worst = Default::default();
+        }
+        (recent, text)
+    }
+}
 
 pub struct Engine {
     gpu: Arc<Gpu>,
@@ -143,7 +185,7 @@ pub struct Engine {
     /// Nothing more to do.
     over: bool,
     laps: Laps,
-    explained: Option<Instant>,
+    losses: Losses,
 }
 
 impl Engine {
@@ -219,7 +261,7 @@ impl Engine {
             last_state: None,
             over: false,
             laps: Laps::start(),
-            explained: None,
+            losses: Losses::default(),
         };
         engine.cast();
         engine
@@ -291,10 +333,7 @@ impl Engine {
             self.times.push(started.elapsed());
             self.report(frame);
             self.laps.lap("avisos");
-            if started.elapsed() > SLOW && self.explained.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
-                self.explained = Some(Instant::now());
-                warn!("fotograma lento ({:.0?}): {:.1?}", started.elapsed(), self.laps.1);
-            }
+            self.losses.frame(started.elapsed(), &self.laps.1);
 
             // From the beginning and not from the last frame: errors do not add up.
             frame += 1;
@@ -650,6 +689,13 @@ impl Engine {
             self.stats.frame_ms = ms(self.times.iter().sum::<Duration>() / self.times.len().max(1) as u32);
             self.stats.worst_ms = ms(self.times.iter().max().copied().unwrap_or_default());
             self.times.clear();
+            let (recent, text) = self.losses.second(self.stats.lost, Instant::now());
+            self.stats.lost_now = recent;
+            if let Some(text) = text {
+                let going = |t: &Option<Take>| t.as_ref().is_some_and(|t| !t.over());
+                let doing: Vec<&str> = [(self.show.outputs.values().next().is_some(), "con salidas"), (going(&self.record), "grabando"), (going(&self.stream), "emitiendo"), (!self.casts.is_empty(), "enviando NDI")].into_iter().filter(|d| d.0).map(|d| d.1).collect();
+                warn!("{text}{}{}", if doing.is_empty() { "" } else { "; " }, doing.join(", "));
+            }
             self.made = 0;
             self.second = Instant::now();
             self.room = take::room(&self.record_dir()).unwrap_or_default();
@@ -1107,6 +1153,22 @@ fn period(format: Format, n: u64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn losses_are_told() {
+        let (mut l, t) = (Losses::default(), Instant::now());
+        let at = |s: u64| t + Duration::from_secs(s);
+        let ms = Duration::from_millis;
+        assert_eq!(l.second(0, at(0)), (0, None));
+        l.frame(ms(56), &[("gpu", ms(0)), ("entradas", ms(50))]);
+        let (recent, text) = l.second(3, at(1));
+        assert_eq!((recent, text.as_deref()), (3, Some("3 fotogramas perdidos (3 en total); el más lento, 56ms (entradas 50ms)")));
+        // Not every second, but none is forgotten.
+        assert_eq!(l.second(5, at(2)), (5, None));
+        assert!(l.second(5, at(12)).1.is_some_and(|t| t.starts_with("2 fotogramas perdidos (5 en total)")));
+        assert_eq!(l.second(5, at(30)), (5, None));
+        assert_eq!(l.second(5, at(100)).0, 0);
+    }
 
     #[test]
     fn exact_pace() {
