@@ -13,12 +13,15 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_sdp as gst_sdp;
 use gstreamer_video as gst_video;
+use gst_video::prelude::*;
 use pixelswitch_proto::{Format, Kind, Pattern, Signal};
 use tracing::{info, warn};
 
 use crate::decklink;
 use crate::feed::Feed;
+use crate::gpu::{Gpu, colour};
 use crate::sound::{self, Pace};
+use crate::upload::{Load, Plane, Put, Uploads};
 
 /// Without frames for this long, a live source has lost its signal.
 const SILENCE: Duration = Duration::from_secs(2);
@@ -31,11 +34,63 @@ const NETWORK_MS: u32 = 200;
 /// Longest side of an image: what every GPU takes.
 const IMAGE_MAX: u32 = 4096;
 
-pub enum Frame {
-    /// NV12 or BGRx, still in GStreamer's memory: copied once, straight to the GPU.
-    Video(gst::Sample),
+/// A picture ready for the GPU: the engine only has to order its copy.
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    /// NV12, or BGRA.
+    pub nv12: bool,
+    pub aspect: f64,
+    /// How its values become colours.
+    pub colour: [f32; 8],
+    pub pixels: Pixels,
+}
+
+pub enum Pixels {
+    Ready(Load),
+    /// Where memory cannot be shared with the GPU: each plane, and its bytes per row.
+    Plain(Vec<(Vec<u8>, u32)>),
+}
+
+/// Copies pictures to where the GPU reads them, in the input's own thread.
+struct Loader {
+    gpu: Arc<Gpu>,
+    uploads: Uploads,
+}
+
+impl Loader {
+    /// None: the GPU is behind, and this picture is skipped.
+    fn load(&mut self, planes: &[Plane]) -> Option<Pixels> {
+        match self.uploads.put(&self.gpu, planes) {
+            Put::Done(l) => Some(Pixels::Ready(l)),
+            Put::Full => None,
+            Put::Never => Some(Pixels::Plain(planes.iter().map(|p| (p.data.to_vec(), p.stride as u32)).collect())),
+        }
+    }
+
     /// BGRA, tightly packed.
-    Still { width: u32, height: u32, data: Vec<u8> },
+    fn still(&mut self, width: u32, height: u32, data: &[u8]) -> Option<Frame> {
+        let line = width as usize * 4;
+        let pixels = self.load(&[Plane { data, stride: line, line, rows: height as usize }])?;
+        Some(Frame { width, height, nv12: false, aspect: width as f64 / height as f64, colour: [0.0; 8], pixels })
+    }
+
+    /// NV12 or BGRx.
+    fn video(&mut self, sample: &gst::Sample) -> anyhow::Result<Option<Frame>> {
+        let info = gst_video::VideoInfo::from_caps(sample.caps().context("sin formato")?)?;
+        let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer().context("sin datos")?, &info)?;
+        let nv12 = info.format() == gst_video::VideoFormat::Nv12;
+        let (width, height) = (info.width(), info.height());
+        let sizes = if nv12 { vec![(width, height), (width.div_ceil(2) * 2, height.div_ceil(2))] } else { vec![(width * 4, height)] };
+        let mut planes = Vec::with_capacity(2);
+        for (n, (line, rows)) in sizes.into_iter().enumerate() {
+            planes.push(Plane { data: frame.plane_data(n as u32)?, stride: frame.plane_stride()[n] as usize, line: line as usize, rows: rows as usize });
+        }
+        let par = info.par();
+        let par = if par.numer() > 0 && par.denom() > 0 { par.numer() as f64 / par.denom() as f64 } else { 1.0 };
+        let Some(pixels) = self.load(&planes) else { return Ok(None) };
+        Ok(Some(Frame { width, height, nv12, aspect: width as f64 * par / height as f64, colour: if nv12 { colour(&info) } else { [0.0; 8] }, pixels }))
+    }
 }
 
 struct Status {
@@ -85,7 +140,7 @@ pub struct Input {
 impl Input {
     /// `before`: what the input had until now; it is let go first, since a capture card
     /// can only be opened once.
-    pub fn start(kind: Kind, format: Format, sound: Arc<Feed>, mut before: Option<Input>) -> Input {
+    pub fn start(gpu: &Arc<Gpu>, kind: Kind, format: Format, sound: Arc<Feed>, mut before: Option<Input>) -> Input {
         let shared = Arc::new(Shared {
             frame: Mutex::new(None),
             status: Mutex::new(Status { signal: if kind == Kind::None { Signal::Empty } else { Signal::Connecting }, info: String::new(), last: Instant::now() }),
@@ -96,12 +151,13 @@ impl Input {
             b.shared.stop.store(true, Ordering::Relaxed);
         }
         let mine = shared.clone();
+        let gpu = gpu.clone();
         let thread = std::thread::spawn(move || {
             if let Some(t) = before.as_mut().and_then(|b| b.thread.take()) {
                 let _ = t.join();
             }
             sound.reset();
-            run(&kind, format, &sound, &mine);
+            run(&gpu, &kind, format, &sound, &mine);
         });
         Input { shared, thread: Some(thread) }
     }
@@ -135,8 +191,9 @@ impl Drop for Input {
     }
 }
 
-fn run(kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &Arc<Shared>) {
+fn run(gpu: &Arc<Gpu>, kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &Arc<Shared>) {
     let mut wait = Duration::from_secs(1);
+    let loader = || Loader { gpu: gpu.clone(), uploads: Uploads::default() };
     // How to ask for a camera's tracks (see `whole_paths`).
     let mut whole = false;
     while !shared.stopped() {
@@ -144,19 +201,19 @@ fn run(kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &Arc<Shared>) {
         let end = match kind {
             Kind::None => return,
             Kind::Color { rgb: [r, g, b] } => {
-                *lock(&shared.frame) = Some(Frame::Still { width: 1, height: 1, data: vec![*b, *g, *r, 255] });
+                *lock(&shared.frame) = loader().still(1, 1, &[*b, *g, *r, 255]);
                 shared.set(Signal::Ok, "color");
                 return;
             }
             Kind::Image { path } => match load_image(path) {
-                Ok((frame, info)) => {
-                    *lock(&shared.frame) = Some(frame);
+                Ok((width, height, data, info)) => {
+                    *lock(&shared.frame) = loader().still(width, height, &data);
                     shared.set(Signal::Ok, info);
                     return;
                 }
                 Err(e) => e,
             },
-            _ => match play(kind, format, whole, sound, shared) {
+            _ => match play(loader(), kind, format, whole, sound, shared) {
                 Ok(()) => return,
                 Err(e) => {
                     let camera = matches!(kind, Kind::Stream { uri } if uri.starts_with("rtsp"));
@@ -191,7 +248,7 @@ fn run(kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &Arc<Shared>) {
     }
 }
 
-fn load_image(path: &str) -> anyhow::Result<(Frame, String)> {
+fn load_image(path: &str) -> anyhow::Result<(u32, u32, Vec<u8>, String)> {
     let mut picture = image::ImageReader::open(path)?.with_guessed_format()?.decode()?;
     let info = format!("{}×{}", picture.width(), picture.height());
     if picture.width().max(picture.height()) > IMAGE_MAX {
@@ -205,7 +262,7 @@ fn load_image(path: &str) -> anyhow::Result<(Frame, String)> {
         let [r, g, b] = [0, 1, 2].map(|i| (p.0[i] as u16 * a / 255) as u8);
         p.0 = [b, g, r, 255];
     }
-    Ok((Frame::Still { width, height, data: data.into_raw() }, info))
+    Ok((width, height, data.into_raw(), info))
 }
 
 fn make(name: &str) -> anyhow::Result<gst::Element> {
@@ -434,7 +491,7 @@ fn describe(info: &gst_video::VideoInfo) -> String {
 }
 
 /// Plays until it fails (error) or the input closes (Ok).
-fn play(kind: &Kind, format: Format, whole: bool, sound: &Arc<Feed>, shared: &Arc<Shared>) -> anyhow::Result<()> {
+fn play(mut loader: Loader, kind: &Kind, format: Format, whole: bool, sound: &Arc<Feed>, shared: &Arc<Shared>) -> anyhow::Result<()> {
     let pipeline = Running(gst::Pipeline::new());
     let mut caps = gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Nv12).build();
     caps.merge(gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Bgrx).build());
@@ -462,7 +519,14 @@ fn play(kind: &Kind, format: Format, whole: bool, sound: &Arc<Feed>, shared: &Ar
                     }
                     known = caps;
                     theirs.seen.store(true, Ordering::Relaxed);
-                    *lock(&theirs.frame) = Some(Frame::Video(sample));
+                    match loader.video(&sample) {
+                        Ok(Some(f)) => {
+                            // The one it takes the place of is dropped out of the lock.
+                            let _before = lock(&theirs.frame).replace(f);
+                        }
+                        Ok(None) => {}
+                        Err(e) => warn!("imagen que no se puede leer: {e:#}"),
+                    }
                     Ok(gst::FlowSuccess::Ok)
                 })
                 .build(),

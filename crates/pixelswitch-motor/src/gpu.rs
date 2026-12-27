@@ -7,13 +7,11 @@ use std::sync::Mutex;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use anyhow::Context;
 use gstreamer_video as gst_video;
-use gst_video::prelude::*;
 use pixelswitch_proto::{Effect, Key};
 use tracing::{error, info};
 use wgpu::util::DeviceExt;
 
-use crate::input::{Frame, lock};
-use crate::upload::Uploads;
+use crate::input::{Frame, Pixels, lock};
 
 /// The buses' own format. Not sRGB: the values of the video go through as they are.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -350,7 +348,7 @@ fn keying(key: Option<&Key>) -> [f32; 5] {
 }
 
 /// How a picture's values become colours.
-fn colour(info: &gst_video::VideoInfo) -> [f32; 8] {
+pub fn colour(info: &gst_video::VideoInfo) -> [f32; 8] {
     use gst_video::VideoColorMatrix as M;
     let c = info.colorimetry();
     let m = match c.matrix() {
@@ -371,37 +369,28 @@ pub struct Picture {
     params: wgpu::Buffer,
     /// Size, NV12 or not, and its textures.
     came: Option<((u32, u32, bool), Vec<wgpu::Texture>, wgpu::BindGroup)>,
-    uploads: Uploads,
 }
 
 impl Picture {
     pub fn new(gpu: &Gpu, width: u32, height: u32) -> Picture {
-        Picture { target: gpu.target(width, height), params: gpu.params(), came: None, uploads: Uploads::default() }
+        Picture { target: gpu.target(width, height), params: gpu.params(), came: None }
     }
 
-    pub fn put(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, frame: &Frame) -> anyhow::Result<()> {
-        match frame {
-            Frame::Still { width, height, data } => {
-                self.fit_textures(gpu, *width, *height, false);
-                self.write(gpu, enc, 0, data, width * 4);
-                // One pixel is a plain colour: it fills everything.
-                let aspect = if (*width, *height) == (1, 1) { self.aspect() } else { *width as f64 / *height as f64 };
-                self.draw(gpu, enc, aspect, &[0.0; 8]);
-            }
-            Frame::Video(sample) => {
-                let info = gst_video::VideoInfo::from_caps(sample.caps().context("sin formato")?)?;
-                let frame = gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer().context("sin datos")?, &info)?;
-                let nv12 = info.format() == gst_video::VideoFormat::Nv12;
-                self.fit_textures(gpu, info.width(), info.height(), nv12);
-                for plane in 0..info.n_planes() {
-                    self.write(gpu, enc, plane as usize, frame.plane_data(plane)?, frame.plane_stride()[plane as usize] as u32);
+    pub fn put(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, frame: Frame) {
+        let Frame { width, height, nv12, aspect, colour, pixels } = frame;
+        self.fit_textures(gpu, width, height, nv12);
+        let Some((_, textures, _)) = &self.came else { return };
+        match pixels {
+            Pixels::Ready(load) => load.copy(enc, textures),
+            Pixels::Plain(planes) => {
+                for (t, (data, row)) in textures.iter().zip(&planes) {
+                    gpu.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*row), rows_per_image: None }, t.size());
                 }
-                let par = info.par();
-                let par = if par.numer() > 0 && par.denom() > 0 { par.numer() as f64 / par.denom() as f64 } else { 1.0 };
-                self.draw(gpu, enc, info.width() as f64 * par / info.height() as f64, &if nv12 { colour(&info) } else { [0.0; 8] });
             }
         }
-        Ok(())
+        // One pixel is a plain colour: it fills everything.
+        let aspect = if (width, height) == (1, 1) { self.aspect() } else { aspect };
+        self.draw(gpu, enc, aspect, &colour);
     }
 
     /// Black: there is no signal.
@@ -427,14 +416,6 @@ impl Picture {
         let views: Vec<_> = textures.iter().map(|t| t.create_view(&Default::default())).collect();
         let bind = gpu.bind(&views[0], views.get(1).unwrap_or(&gpu.none), &self.params);
         self.came = Some((key, textures, bind));
-    }
-
-    fn write(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, plane: usize, data: &[u8], stride: u32) {
-        let Some(t) = self.came.as_ref().and_then(|c| c.1.get(plane)) else { return };
-        if self.uploads.put(gpu, enc, t, data, stride as usize) {
-            return;
-        }
-        gpu.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None }, t.size());
     }
 
     fn draw(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, aspect: f64, params: &[f32; 8]) {

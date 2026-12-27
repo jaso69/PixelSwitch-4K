@@ -36,6 +36,8 @@ const METER_FPS: f64 = 20.0;
 const PENDING: usize = 3;
 /// A frame that takes this long is worth an explanation in the log.
 const SLOW: Duration = Duration::from_millis(100);
+/// What each input is called in the log.
+const ENTRIES: [&str; INPUTS] = ["entrada 1", "entrada 2", "entrada 3", "entrada 4", "entrada 5", "entrada 6", "entrada 7", "entrada 8"];
 /// How often lost frames are written down, while there are any.
 const TOLD: Duration = Duration::from_secs(10);
 const SAVE_AFTER: Duration = Duration::from_millis(500);
@@ -78,7 +80,7 @@ struct Laps(Instant, Vec<(&'static str, Duration)>);
 
 impl Laps {
     fn start() -> Laps {
-        Laps(Instant::now(), Vec::with_capacity(8))
+        Laps(Instant::now(), Vec::with_capacity(16))
     }
 
     fn lap(&mut self, what: &'static str) {
@@ -215,7 +217,7 @@ impl Engine {
         let finder = Finder::start();
         decklink::cards();
         let sound = Sound::start(&show.audio);
-        let slots = show.inputs.iter().enumerate().map(|(n, i)| Slot { input: Input::start(i.source.clone(), show.format, sound.feed(n), None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
+        let slots = show.inputs.iter().enumerate().map(|(n, i)| Slot { input: Input::start(&gpu, i.source.clone(), show.format, sound.feed(n), None), picture: Picture::new(&gpu, width, height), lit: false }).collect();
         let stats = Stats { gpu: gpu.name.clone(), ..Default::default() };
         let devices = channel();
         let mut engine = Engine {
@@ -371,13 +373,11 @@ impl Engine {
                     s.picture.clear(&mut enc);
                 }
             } else if let Some(f) = s.input.take_frame() {
-                match s.picture.put(&gpu, &mut enc, &f) {
-                    Ok(()) => s.lit = true,
-                    Err(e) => warn!("entrada {}: {e:#}", i + 1),
-                }
+                s.picture.put(&gpu, &mut enc, f);
+                s.lit = true;
             }
+            self.laps.lap(ENTRIES[i]);
         }
-        self.laps.lap("entradas");
         let m = &self.show.mixer;
         let pips: Vec<_> = m.pips.iter().filter(|p| p.level > 0.0).map(|p| (p.config.source, p.level)).collect();
         self.sound.air(on_air(m.program, m.preview, m.position, &pips, m.ftb_level));
@@ -1087,7 +1087,7 @@ impl Engine {
         // Only the name changes: the picture is not interrupted.
         if config.source != new.source {
             let before = std::mem::replace(&mut slot.input, Input::idle());
-            slot.input = Input::start(new.source.clone(), self.show.format, self.sound.feed(i), Some(before));
+            slot.input = Input::start(&self.gpu, new.source.clone(), self.show.format, self.sound.feed(i), Some(before));
         }
         *config = new;
     }
@@ -1135,7 +1135,7 @@ impl Engine {
             .into_iter()
             .zip(&self.show.inputs)
             .enumerate()
-            .map(|(n, (s, c))| Slot { input: Input::start(c.source.clone(), self.show.format, self.sound.feed(n), Some(s.input)), picture: Picture::new(&self.gpu, width, height), lit: false })
+            .map(|(n, (s, c))| Slot { input: Input::start(&self.gpu, c.source.clone(), self.show.format, self.sound.feed(n), Some(s.input)), picture: Picture::new(&self.gpu, width, height), lit: false })
             .collect();
     }
 }

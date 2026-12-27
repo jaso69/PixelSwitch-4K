@@ -11,7 +11,7 @@ use ash::vk;
 
 use crate::gpu::Gpu;
 
-/// Copies on their way at once, for each input.
+/// Pictures of an input at once: being filled, waiting for the engine, and on the GPU.
 const MOST: usize = 6;
 
 struct Chunk {
@@ -19,51 +19,101 @@ struct Chunk {
     /// Its memory, for as long as `buffer` lives.
     memory: *mut u8,
     size: usize,
-    busy: Arc<AtomicBool>,
+    busy: AtomicBool,
 }
 
-// SAFETY: the memory belongs to the chunk and is only written through `&mut`.
+// SAFETY: the memory belongs to the chunk and only who has made it busy touches it.
 unsafe impl Send for Chunk {}
+unsafe impl Sync for Chunk {}
 
 /// The ones of an input. They are used again and again.
 #[derive(Default)]
-pub struct Uploads(Vec<Chunk>);
+pub struct Uploads(Vec<Arc<Chunk>>);
+
+/// A chunk in use: free again when it is dropped.
+struct Lease(Arc<Chunk>);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+/// A plane of a picture, where it is and what it is like.
+pub struct Plane<'a> {
+    pub data: &'a [u8],
+    pub stride: usize,
+    /// Bytes of each line that are picture.
+    pub line: usize,
+    pub rows: usize,
+}
+
+/// A picture in memory that the GPU can read.
+pub struct Load {
+    lease: Lease,
+    /// Where each plane begins, and its bytes per row.
+    planes: Vec<(u64, u32)>,
+}
+
+pub enum Put {
+    Done(Load),
+    /// All in use: the GPU is behind.
+    Full,
+    /// Not with this GPU or driver, or it is not a picture that can be copied.
+    Never,
+}
 
 impl Uploads {
-    /// Leaves in `enc` the copy of `data` to `texture`. False: it could not be.
-    pub fn put(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, texture: &wgpu::Texture, data: &[u8], stride: usize) -> bool {
-        let Some(texel) = texture.format().block_copy_size(None) else { return false };
-        let (line, rows) = ((texture.width() * texel) as usize, texture.height() as usize);
-        let row = line.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-        let size = row * rows;
-        if stride < line || data.len() < stride * (rows - 1) + line {
-            return false;
+    /// Copies a picture. It takes milliseconds: never in the engine's thread.
+    pub fn put(&mut self, gpu: &Gpu, planes: &[Plane]) -> Put {
+        let mut size = 0;
+        let mut places = Vec::with_capacity(planes.len());
+        for p in planes {
+            if p.rows == 0 || p.stride < p.line || p.data.len() < p.stride * (p.rows - 1) + p.line {
+                return Put::Never;
+            }
+            let row = p.line.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+            places.push((size as u64, row as u32));
+            size += row * p.rows;
         }
-        self.0.retain(|c| c.size >= size || c.busy.load(Ordering::Acquire));
-        let free = |c: &Chunk| c.size >= size && !c.busy.load(Ordering::Acquire);
-        let n = match self.0.iter().position(free) {
-            Some(n) => n,
+        // Those of another size go; the GPU keeps what it is still reading.
+        self.0.retain(|c| c.size == size);
+        let free = self.0.iter().find(|c| !c.busy.load(Ordering::Acquire)).cloned();
+        let chunk = match free {
+            Some(c) => c,
             None if self.0.len() < MOST => match Chunk::new(gpu, size) {
                 Some(c) => {
-                    self.0.push(c);
-                    self.0.len() - 1
+                    let c = Arc::new(c);
+                    self.0.push(c.clone());
+                    c
                 }
-                None => return false,
+                None => return Put::Never,
             },
-            None => return false,
+            None => return Put::Full,
         };
-        let chunk = &mut self.0[n];
-        // SAFETY: `size` bytes, mapped while the buffer lives, that the GPU is not reading.
-        let to = unsafe { std::slice::from_raw_parts_mut(chunk.memory, size) };
-        for (to, from) in to.chunks_exact_mut(row).zip(data.chunks(stride)) {
-            to[..line].copy_from_slice(&from[..line]);
-        }
-        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: None };
-        enc.copy_buffer_to_texture(wgpu::TexelCopyBufferInfo { buffer: &chunk.buffer, layout }, texture.as_image_copy(), texture.size());
         chunk.busy.store(true, Ordering::Release);
-        let busy = chunk.busy.clone();
-        enc.on_submitted_work_done(move || busy.store(false, Ordering::Release));
-        true
+        // SAFETY: `size` bytes, mapped while the buffer lives, that nobody else is using:
+        // chunks are only taken here, through `&mut self`.
+        let to = unsafe { std::slice::from_raw_parts_mut(chunk.memory, size) };
+        for (p, (start, row)) in planes.iter().zip(&places) {
+            let to = &mut to[*start as usize..][..*row as usize * p.rows];
+            for (to, from) in to.chunks_exact_mut(*row as usize).zip(p.data.chunks(p.stride)) {
+                to[..p.line].copy_from_slice(&from[..p.line]);
+            }
+        }
+        Put::Done(Load { lease: Lease(chunk), planes: places })
+    }
+}
+
+impl Load {
+    /// Leaves in `enc` the copy to a texture for each plane.
+    pub fn copy(self, enc: &mut wgpu::CommandEncoder, textures: &[wgpu::Texture]) {
+        for (texture, (offset, row)) in textures.iter().zip(&self.planes) {
+            let layout = wgpu::TexelCopyBufferLayout { offset: *offset, bytes_per_row: Some(*row), rows_per_image: None };
+            enc.copy_buffer_to_texture(wgpu::TexelCopyBufferInfo { buffer: &self.lease.0.buffer, layout }, texture.as_image_copy(), texture.size());
+        }
+        let lease = self.lease;
+        enc.on_submitted_work_done(move || drop(lease));
     }
 }
 
@@ -97,7 +147,7 @@ impl Chunk {
             drop(hal);
             let desc = wgpu::BufferDescriptor { label: None, size: size as u64, usage: wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false };
             let buffer = gpu.device.create_buffer_from_hal::<wgpu::hal::api::Vulkan>(own, &desc);
-            Some(Chunk { buffer, memory: there.cast(), size, busy: Arc::default() })
+            Some(Chunk { buffer, memory: there.cast(), size, busy: AtomicBool::new(false) })
         }
     }
 }
