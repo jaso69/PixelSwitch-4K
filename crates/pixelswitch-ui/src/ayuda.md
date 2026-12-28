@@ -44,6 +44,13 @@ Lleva el programa entero a negro, con PiP, rótulos y logotipo, y apaga el sonid
 
 Las de mezclar solo funcionan en la página **Mesa**.
 
+## La barra de arriba
+Se ve desde cualquier página:
+- **PiP y croma** y **Rótulos** llevan un punto rojo si tienen algo en el aire, y verde si está solo en previo.
+- **Entradas** lleva un punto ámbar si alguna se ha quedado sin señal.
+- **REC** y **EN DIRECTO** salen al grabar y al emitir, con el tiempo que llevan. En ámbar: todavía no está en marcha, o lo está reintentando. Un clic lleva a **Grabar y emitir**.
+- A la derecha, el sonido general y los fotogramas por segundo. Si se pierden, lo dice en ámbar.
+
 ## Las pestañas de debajo
 **PiP**, **Rótulos y logo**, **Presets** y **AUX** tienen a mano lo que se usa en directo. Un punto rojo avisa de que ahí hay algo en el aire; uno verde, de que está solo en previo.
 

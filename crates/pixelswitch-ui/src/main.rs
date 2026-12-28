@@ -3,6 +3,7 @@
 //! engine says, so there may be several at once.
 
 mod files;
+mod header;
 mod help;
 mod memory;
 mod motor;
@@ -345,48 +346,6 @@ impl App {
         if matches!(page, Page::Inputs | Page::Sound) {
             self.send(Command::Scan);
         }
-    }
-
-    fn header(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            // In a narrow window, closer together: what is recording and the warnings have to fit.
-            let usual = (ui.spacing().item_spacing.x, ui.spacing().button_padding.x);
-            if ui.available_width() < 1400.0 {
-                (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x) = (4.0, 7.0);
-            }
-            for (name, page) in PAGES {
-                if ui.selectable_label(self.page == page, RichText::new(name).size(16.0)).clicked() {
-                    self.go(page);
-                }
-            }
-            (ui.spacing_mut().item_spacing.x, ui.spacing_mut().button_padding.x) = usual;
-            ui.separator();
-            let room = ui.available_width();
-            // First what has to be always seen, and the message in what is left.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(s) = &self.state {
-                    let both = s.record.on && s.stream.on;
-                    let busy = if both { 300.0 } else if s.record.on || s.stream.on { 180.0 } else { 0.0 };
-                    let slow = s.stats.lost_now > 0 || (s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0);
-                    let lost = format!("{} perdidos", s.stats.lost_now);
-                    let text = if room - busy > 420.0 { format!("{} · {:.1} fps · {lost}", s.format, s.stats.fps) } else { format!("{:.1} fps", s.stats.fps) };
-                    ui.colored_label(if slow { theme::WARN } else { theme::MUTED }, text).on_hover_text(format!(
-                        "{}\n{lost} en el último minuto, {} desde que se abrió la mesa\n{}\n{} ms por fotograma, {} el peor",
-                        s.format, s.stats.lost, s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms
-                    ));
-                    // Always, and above all while recording: it is how it is known that there is sound.
-                    sound::small_meter(ui, &self.meters, s.audio.mute, if room - busy > 200.0 { 110.0 } else { 60.0 });
-                    if take::lights(ui, s, both && room < 480.0) {
-                        self.page = Page::Take;
-                    }
-                }
-                if let Some((m, _)) = &self.message {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(m).color(theme::WARN)).truncate()).on_hover_text(m);
-                    });
-                }
-            });
-        });
     }
 
     fn waiting(&self) -> String {

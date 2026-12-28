@@ -1,6 +1,6 @@
 //! The page for recording and broadcasting the program.
 
-use eframe::egui::{self, Color32, ComboBox, RichText, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, ComboBox, FontId, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, Role};
 use pixelswitch_proto::{Command, RecordConfig, State, TakeState};
 
 use crate::files::{self, Purpose};
@@ -40,18 +40,36 @@ fn status(t: &TakeState, live: &str) -> (Color32, String) {
     }
 }
 
+/// Width of each of the lights.
+pub const LIGHT: f32 = 104.0;
+
 /// In the header, while there is something going on. True: it was clicked.
-/// `tight`: there is little room.
-pub fn lights(ui: &mut Ui, s: &State, tight: bool) -> bool {
+pub fn lights(ui: &mut Ui, s: &State, height: f32) -> bool {
     let mut clicked = false;
     for (t, name) in [(&s.stream, "EN DIRECTO"), (&s.record, "REC")] {
         if !t.on {
             continue;
         }
-        let ok = t.live && t.trouble.is_none();
-        let text = if ok && tight { name.into() } else if ok { format!("{name} {}", clock(t.seconds)) } else { format!("{name} …") };
-        let button = egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(if ok { theme::RED } else { theme::WARN.gamma_multiply(0.6) });
-        clicked |= ui.add(button).on_hover_text(status(t, "en marcha").1).clicked();
+        let ok = t.live && t.trouble.is_none() && !t.finishing;
+        let below = if ok {
+            clock(t.seconds)
+        } else if t.finishing {
+            "cerrando…".into()
+        } else if t.trouble.is_some() {
+            "reintentando…".into()
+        } else {
+            "conectando…".into()
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(LIGHT, height), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name} {below}")));
+        let edge = if response.hovered() || response.has_focus() { Color32::WHITE } else { Color32::from_white_alpha(50) };
+        let painter = ui.painter_at(rect);
+        painter.rect(rect, 7.0, if ok { theme::RED } else { theme::WARN.gamma_multiply(0.5) }, Stroke::new(1.0, edge), StrokeKind::Inside);
+        painter.circle_filled(rect.left_center() + Vec2::new(14.0, 0.0), 4.5, Color32::WHITE);
+        for (y, text, size) in [(-7.0, name, 11.0), (7.0, below.as_str(), if ok { 15.0 } else { 12.0 })] {
+            painter.text(rect.left_center() + Vec2::new(26.0, y), Align2::LEFT_CENTER, text, FontId::proportional(size), Color32::WHITE);
+        }
+        clicked |= response.on_hover_text(status(t, "en marcha").1).clicked();
     }
     clicked
 }

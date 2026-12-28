@@ -52,16 +52,20 @@ fn color(db: f32) -> Color32 {
     }
 }
 
-/// The mix's level, small, for the header.
-pub fn small_meter(ui: &mut Ui, meters: &Meters, mute: bool, width: f32) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 14.0), Sense::hover());
+/// The mix's level, small, for the header: two rows of little lamps.
+pub fn small_meter(ui: &mut Ui, rect: Rect, meters: &Meters, mute: bool) {
+    const STEP: f32 = 5.0;
     let painter = ui.painter_at(rect);
+    let lamps = (rect.width() / STEP) as usize;
     for (side, db) in meters.level(MASTER).into_iter().enumerate() {
-        let row = Rect::from_min_size(rect.min + Vec2::new(0.0, side as f32 * 7.5), Vec2::new(rect.width(), 6.0));
-        painter.rect_filled(row, 2.0, theme::KEY);
-        painter.rect_filled(Rect::from_min_size(row.min, Vec2::new(row.width() * place(db), 6.0)), 2.0, color(db));
+        let y = rect.center().y - 8.0 + side as f32 * 9.0;
+        for i in 0..lamps {
+            let here = i as f32 / lamps as f32;
+            let lamp = Rect::from_min_size(Pos2::new(rect.left() + i as f32 * STEP, y), Vec2::new(STEP - 1.5, 7.0));
+            painter.rect_filled(lamp, 1.0, if place(db) > here { color(level_at(here)) } else { theme::KEY });
+        }
     }
-    response.on_hover_text(if mute { "Sonido general en silencio" } else { "Sonido general" });
+    ui.interact(rect, ui.scope_id().with("vumetro"), Sense::hover()).on_hover_text(if mute { "Sonido general en silencio" } else { "Sonido general" });
 }
 
 /// Some: moved to there. Double click: 0 dB.
