@@ -64,7 +64,7 @@ impl Output {
         config.format = format;
         config.present_mode = wgpu::PresentMode::Fifo;
         config.desired_maximum_frame_latency = 1;
-        surface.configure(&gpu.device, &config);
+        gpu.configure(&surface, &config);
         info!("salida {name}: {}x{}, {format:?}", first.width, first.height);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
@@ -98,7 +98,7 @@ fn run(gpu: &Gpu, stage: &Stage, window: &Window, surface: &wgpu::Surface, mut c
         let now = (size[0].load(Ordering::Relaxed), size[1].load(Ordering::Relaxed));
         if now != (config.width, config.height) {
             (config.width, config.height) = now;
-            surface.configure(&gpu.device, &config);
+            gpu.configure(surface, &config);
         }
         let (frame, stale) = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) => (f, false),
@@ -106,7 +106,7 @@ fn run(gpu: &Gpu, stage: &Stage, window: &Window, surface: &wgpu::Surface, mut c
             other => {
                 if !matches!(other, wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded) {
                     warn!("salida {name}: {other:?}");
-                    surface.configure(&gpu.device, &config);
+                    gpu.configure(surface, &config);
                 }
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -126,11 +126,11 @@ fn run(gpu: &Gpu, stage: &Stage, window: &Window, surface: &wgpu::Surface, mut c
         let quad = picture.as_ref().map(|p| Quad { rect: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], picture: Some(p), part: WHOLE, key: None });
         let area = fit(aspect.max(0.1), config.width as f64, config.height as f64);
         gpu.paint(&mut enc, &view, config.format, Some(area), quad.as_slice());
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit(enc);
         window.pre_present_notify();
         gpu.queue.present(frame);
         if stale {
-            surface.configure(&gpu.device, &config);
+            gpu.configure(surface, &config);
         }
     }
 }

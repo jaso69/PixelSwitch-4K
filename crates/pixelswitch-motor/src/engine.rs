@@ -412,7 +412,7 @@ impl Engine {
         if let Some(f) = &mut self.film {
             f.copy(&gpu, &mut enc, at);
         }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit(enc);
         if let Some(f) = &mut self.film {
             f.submitted();
         }

@@ -33,6 +33,8 @@ pub struct Gpu {
     pack: wgpu::RenderPipeline,
     /// One for each format of the monitors.
     paint: Mutex<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
+    /// Held to hand over work, and to configure a window.
+    turn: Mutex<()>,
     none: wgpu::TextureView,
     white: wgpu::BindGroup,
 }
@@ -147,7 +149,21 @@ impl Gpu {
         let none = white.create_view(&Default::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: false });
         let white = bind(&device, &layout, &sampler, &none, &none, &params);
-        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, pack, paint: Mutex::default(), none, white, device, queue })
+        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, pack, paint: Mutex::default(), turn: Mutex::default(), none, white, device, queue })
+    }
+
+    /// All work goes through here, and not straight to `queue`: see `configure`.
+    pub fn submit(&self, enc: wgpu::CommandEncoder) {
+        let work = enc.finish();
+        let _turn = lock(&self.turn);
+        self.queue.submit([work]);
+    }
+
+    /// wgpu waits for the GPU to be idle, and if another thread hands it work meanwhile it
+    /// gives up: the window stays blank, and the notices of what was finished are lost.
+    pub fn configure(&self, surface: &wgpu::Surface, config: &wgpu::SurfaceConfiguration) {
+        let _turn = lock(&self.turn);
+        surface.configure(&self.device, config);
     }
 
     pub fn texture(&self, width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -170,7 +186,7 @@ impl Gpu {
         let bind = self.bind(&view, &self.none, &self.params());
         let mut enc = self.device.create_command_encoder(&Default::default());
         drop(pass(&mut enc, &view));
-        self.queue.submit([enc.finish()]);
+        self.submit(enc);
         Target { texture, view, bind }
     }
 
