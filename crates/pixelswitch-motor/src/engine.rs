@@ -366,6 +366,9 @@ impl Engine {
     fn draw(&mut self, frame: u64, at: Instant) {
         let gpu = self.gpu.clone();
         let mut enc = gpu.device.create_command_encoder(&Default::default());
+        // The largest pictures to draw, and often nobody is looking.
+        let multiview = self.wanted(Bus::Multiview, frame);
+        let whole: Vec<bool> = (1..=self.slots.len()).map(|n| self.whole(n)).collect();
         for (i, s) in self.slots.iter_mut().enumerate() {
             let gone = !matches!(s.input.status().0, Signal::Ok);
             if gone {
@@ -375,6 +378,9 @@ impl Engine {
             } else if let Some(f) = s.input.take_frame() {
                 s.picture.put(&gpu, &mut enc, f);
                 s.lit = true;
+            }
+            if s.lit {
+                s.picture.refresh(&gpu, &mut enc, whole[i], multiview);
             }
             self.laps.lap(ENTRIES[i]);
         }
@@ -388,8 +394,6 @@ impl Engine {
         if !over.is_empty() {
             gpu.paint_over(&mut enc, &self.program, &over);
         }
-        // The largest pictures to draw, and often nobody is looking.
-        let multiview = self.wanted(Bus::Multiview, frame);
         if self.dressed() && (multiview || self.wanted(Bus::Preview, frame)) {
             let over = self.pips(true).into_iter().chain(self.captions(true));
             let mut quads = vec![Quad { rect: WHOLE, color: [1.0; 4], picture: Some(&self.slots[to].picture.target.bind), part: WHOLE, key: None }];
@@ -519,6 +523,19 @@ impl Engine {
         frame.is_multiple_of((self.show.format.rate() / VIEW_FPS).round().max(1.0) as u64)
     }
 
+    /// Whether input `n` is used at its whole size, and not only in the multiview.
+    fn whole(&self, n: usize) -> bool {
+        let m = &self.show.mixer;
+        let is = |b: Bus| m.resolve(b) == Bus::Input(n);
+        n == m.program
+            || n == m.preview
+            || m.pips.iter().any(|p| p.config.source == n && (p.seen(false) > 0.0 || p.seen(true) > 0.0))
+            || self.show.outputs.values().any(|b| is(*b))
+            || self.casts.iter().any(|c| is(c.bus))
+            || self.cards.iter().any(|c| is(c.bus))
+            || self.clients.values().any(|c| c.view.is_some_and(is))
+    }
+
     /// Whether someone will see that bus in this frame.
     fn wanted(&self, bus: Bus, frame: u64) -> bool {
         let is = |b: Bus| self.show.mixer.resolve(b) == bus;
@@ -605,9 +622,20 @@ impl Engine {
                 _ => GREY,
             };
             let (ex, ey) = (edge / w, edge / h);
-            quads.push(Quad { rect: [x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey], color, picture: None, part: WHOLE, key: None });
+            // Only the edges: what is under the picture costs as much as the picture.
+            let (bx, by, bw, bh) = (x + ex / 2.0, y + ey / 2.0, tw - ex, th - ey);
+            for rect in [[bx, by, bw, ey], [bx, by + bh - ey, bw, ey], [bx, by + ey, ex, bh - ey * 2.0], [bx + bw - ex, by + ey, ex, bh - ey * 2.0]] {
+                quads.push(Quad { rect, color, picture: None, part: WHOLE, key: None });
+            }
             let inner = [x + ex * 1.5, y + ey * 1.5, tw - ex * 3.0, th - ey * 3.0];
-            quads.push(Quad { rect: inner, color: [1.0; 4], picture: Some(&self.target(bus).bind), part: WHOLE, key: None });
+            // An empty one is already black.
+            let picture = match bus {
+                Bus::Input(n) => Some(&self.slots[n - 1]).filter(|s| s.lit).map(|s| s.picture.thumb()),
+                _ => Some(&self.target(bus).bind),
+            };
+            if picture.is_some() {
+                quads.push(Quad { rect: inner, color: [1.0; 4], picture, part: WHOLE, key: None });
+            }
             let (label, lw, lh) = &self.labels[text];
             let (lw, lh) = ((*lw as f32 / w).min(inner[2] * 0.94), *lh as f32 / h);
             let pad = size * 0.4 / w;

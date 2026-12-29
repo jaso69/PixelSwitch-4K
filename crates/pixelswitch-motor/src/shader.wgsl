@@ -100,13 +100,24 @@ fn cut(t: vec4<f32>, key: vec4<f32>, spill: f32) -> vec4<f32> {
     if (shrink < 1.5) {
         return cut(textureSampleLevel(tex_a, samp, i.uv, 0.0), i.key, i.spill) * i.color;
     }
+    // Each sample is already the average of four pixels: two by two are enough up to a quarter
+    // of the size, the smallest in the multiview, which is the most expensive to draw.
+    // Two loops and not one of either length, which DirectX takes long to compile.
     var sum = vec4<f32>(0.0);
-    for (var x = 0; x < 3; x++) {
-        for (var y = 0; y < 3; y++) {
-            sum += textureSampleLevel(tex_a, samp, i.uv + dx * (f32(x) - 1.0) / 3.0 + dy * (f32(y) - 1.0) / 3.0, 0.0);
+    if (shrink < 4.5) {
+        for (var x = 0; x < 2; x++) {
+            for (var y = 0; y < 2; y++) {
+                sum += textureSampleLevel(tex_a, samp, i.uv + dx * (f32(x) - 0.5) / 2.0 + dy * (f32(y) - 0.5) / 2.0, 0.0) / 4.0;
+            }
+        }
+    } else {
+        for (var x = 0; x < 3; x++) {
+            for (var y = 0; y < 3; y++) {
+                sum += textureSampleLevel(tex_a, samp, i.uv + dx * (f32(x) - 1.0) / 3.0 + dy * (f32(y) - 1.0) / 3.0, 0.0) / 9.0;
+            }
         }
     }
-    return cut(sum / 9.0, i.key, i.spill) * i.color;
+    return cut(sum, i.key, i.spill) * i.color;
 }
 
 // The program as video, BT.709 in its usual range: first the light…

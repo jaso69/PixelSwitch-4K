@@ -145,11 +145,14 @@ impl Gpu {
         let luma = pipeline(&device, &shader, &pipeline_layout, "luma", wgpu::TextureFormat::R8Unorm);
         let chroma = pipeline(&device, &shader, &pipeline_layout, "chroma", wgpu::TextureFormat::Rg8Unorm);
         let pack = pipeline(&device, &shader, &pipeline_layout, "pack", FORMAT);
+        // Made now, for the buses and for the usual monitor: with the mix going, it would lose
+        // frames while they are compiled.
+        let paint = [FORMAT, wgpu::TextureFormat::Bgra8Unorm].map(|f| (f, pipeline(&device, &shader, &pipeline_layout, "paint", f)));
         let white = device.create_texture_with_data(&queue, &descriptor(1, 1, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING), Default::default(), &[255; 4]);
         let none = white.create_view(&Default::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: false });
         let white = bind(&device, &layout, &sampler, &none, &none, &params);
-        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, pack, paint: Mutex::default(), turn: Mutex::default(), none, white, device, queue })
+        Ok(Gpu { name: i.name, adapter, shader, layout, pipeline_layout, sampler, convert, mix, luma, chroma, pack, paint: Mutex::new(paint.into()), turn: Mutex::default(), none, white, device, queue })
     }
 
     /// All work goes through here, and not straight to `queue`: see `configure`.
@@ -382,6 +385,11 @@ pub fn colour(info: &gst_video::VideoInfo) -> [f32; 8] {
 /// An input's picture on the GPU: as it came, and in the mixer's format.
 pub struct Picture {
     pub target: Target,
+    /// At half the size, for the multiview: there, what costs is reading large pictures.
+    small: Target,
+    /// Which of the two are behind what came. Only the ones to be used are made.
+    behind: [bool; 2],
+    shape: f64,
     params: wgpu::Buffer,
     /// Size, NV12 or not, and its textures.
     came: Option<((u32, u32, bool), Vec<wgpu::Texture>, wgpu::BindGroup)>,
@@ -389,9 +397,10 @@ pub struct Picture {
 
 impl Picture {
     pub fn new(gpu: &Gpu, width: u32, height: u32) -> Picture {
-        Picture { target: gpu.target(width, height), params: gpu.params(), came: None }
+        Picture { target: gpu.target(width, height), small: gpu.target(width / 2, height / 2), behind: [false; 2], shape: 1.0, params: gpu.params(), came: None }
     }
 
+    /// It is not seen until `refresh`.
     pub fn put(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, frame: Frame) {
         let Frame { width, height, nv12, aspect, colour, pixels } = frame;
         self.fit_textures(gpu, width, height, nv12);
@@ -405,12 +414,35 @@ impl Picture {
             }
         }
         // One pixel is a plain colour: it fills everything.
-        let aspect = if (width, height) == (1, 1) { self.aspect() } else { aspect };
-        self.draw(gpu, enc, aspect, &colour);
+        self.shape = if (width, height) == (1, 1) { self.aspect() } else { aspect };
+        gpu.queue.write_buffer(&self.params, 0, &bytes(&colour));
+        self.behind = [true; 2];
+    }
+
+    /// Brings up to date what is going to be used: `target`, and what `thumb` gives.
+    pub fn refresh(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, whole: bool, thumb: bool) {
+        let large = self.large();
+        if (whole || (thumb && large)) && std::mem::take(&mut self.behind[0]) {
+            self.draw(gpu, enc, &self.target);
+        }
+        if thumb && !large && std::mem::take(&mut self.behind[1]) {
+            self.draw(gpu, enc, &self.small);
+        }
+    }
+
+    /// To paint it at a quarter of the size.
+    pub fn thumb(&self) -> &wgpu::BindGroup {
+        if self.large() { &self.target.bind } else { &self.small.bind }
+    }
+
+    /// Made small in one go, its thin lines would flicker.
+    fn large(&self) -> bool {
+        self.came.as_ref().is_some_and(|c| c.0.0 > self.target.texture.width() || c.0.1 > self.target.texture.height())
     }
 
     /// Black: there is no signal.
     pub fn clear(&mut self, enc: &mut wgpu::CommandEncoder) {
+        self.behind = [false; 2];
         pass(enc, &self.target.view);
     }
 
@@ -434,11 +466,10 @@ impl Picture {
         self.came = Some((key, textures, bind));
     }
 
-    fn draw(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, aspect: f64, params: &[f32; 8]) {
+    fn draw(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, on: &Target) {
         let Some((_, _, bind)) = &self.came else { return };
-        gpu.queue.write_buffer(&self.params, 0, &bytes(params));
-        let [x, y, w, h] = fit(aspect, self.target.texture.width() as f64, self.target.texture.height() as f64);
-        let mut pass = pass(enc, &self.target.view);
+        let [x, y, w, h] = fit(self.shape, on.texture.width() as f64, on.texture.height() as f64);
+        let mut pass = pass(enc, &on.view);
         pass.set_viewport(x, y, w, h, 0.0, 1.0);
         pass.set_pipeline(&gpu.convert);
         pass.set_bind_group(0, bind, &[]);
