@@ -1,7 +1,7 @@
 //! An input: a thread that keeps its source going, whatever happens to it, and leaves
 //! the latest frame where the engine picks it up. The engine never waits for one.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use tracing::{info, warn};
 use crate::decklink;
 use crate::feed::Feed;
 use crate::gpu::{Gpu, colour};
+use crate::pdf::{Page, Pdf};
 use crate::sound::{self, Pace};
 use crate::upload::{Load, Plane, Put, Uploads};
 
@@ -105,6 +106,9 @@ struct Shared {
     stop: AtomicBool,
     /// Some frame has come since the last attempt.
     seen: AtomicBool,
+    /// Of a PDF: the page asked for, and how many it has (0: it is not known yet).
+    page: AtomicUsize,
+    pages: AtomicUsize,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -146,6 +150,8 @@ impl Input {
             status: Mutex::new(Status { signal: if kind == Kind::None { Signal::Empty } else { Signal::Connecting }, info: String::new(), last: Instant::now() }),
             stop: AtomicBool::new(false),
             seen: AtomicBool::new(false),
+            page: AtomicUsize::new(if let Kind::Pdf { page, .. } = &kind { *page } else { 0 }),
+            pages: AtomicUsize::new(0),
         });
         if let Some(b) = &before {
             b.shared.stop.store(true, Ordering::Relaxed);
@@ -169,7 +175,9 @@ impl Input {
                 frame: Mutex::new(None),
                 status: Mutex::new(Status { signal: Signal::Empty, info: String::new(), last: Instant::now() }),
                 stop: AtomicBool::new(false),
-            seen: AtomicBool::new(false),
+                seen: AtomicBool::new(false),
+                page: AtomicUsize::new(0),
+                pages: AtomicUsize::new(0),
             }),
             thread: None,
         }
@@ -177,6 +185,19 @@ impl Input {
 
     pub fn take_frame(&self) -> Option<Frame> {
         lock(&self.shared.frame).take()
+    }
+
+    /// How many a PDF has; 0: it is not one, or it is not open yet.
+    pub fn pages(&self) -> usize {
+        self.shared.pages.load(Ordering::Relaxed)
+    }
+
+    /// To that page of its PDF, from 1.
+    pub fn turn(&self, page: usize) {
+        self.shared.page.store(page, Ordering::Relaxed);
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
     }
 
     pub fn status(&self) -> (Signal, String) {
@@ -213,6 +234,10 @@ fn run(gpu: &Arc<Gpu>, kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &
                 }
                 Err(e) => e,
             },
+            Kind::Pdf { path, .. } => match read(&loader, path, format, shared) {
+                Ok(()) => return,
+                Err(e) => e,
+            },
             _ => match play(loader(), kind, format, whole, sound, shared) {
                 Ok(()) => return,
                 Err(e) => {
@@ -231,7 +256,7 @@ fn run(gpu: &Arc<Gpu>, kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &
         // Not the address of a stream: it may have a password.
         let what = match kind {
             Kind::Capture { device } => device,
-            Kind::Video { path } | Kind::Image { path } => path,
+            Kind::Video { path } | Kind::Image { path } | Kind::Pdf { path, .. } => path,
             Kind::Ndi { source } => source,
             _ => "señal de red o patrón",
         };
@@ -246,6 +271,52 @@ fn run(gpu: &Arc<Gpu>, kind: &Kind, format: Format, sound: &Arc<Feed>, shared: &
         }
         wait = (wait * 2).min(PATIENCE);
     }
+}
+
+/// Shows the pages of a PDF as they are asked for, until it fails or the input closes (Ok).
+/// The ones beside it are drawn beforehand: on air, turning the page is immediate.
+fn read(loader: &dyn Fn() -> Loader, path: &str, format: Format, shared: &Shared) -> anyhow::Result<()> {
+    let closing = || shared.stopped();
+    let Some(mut pdf) = Pdf::open(path, &closing)? else { return Ok(()) };
+    let room = (format.width, format.height);
+    let mut ready: Vec<(usize, Page)> = Vec::new();
+    let mut shown = 0;
+    // One beside that cannot be drawn: it is said when it is asked for.
+    let mut bad = 0;
+    while !shared.stopped() {
+        let page = shared.page.load(Ordering::Relaxed).clamp(1, pdf.pages);
+        let pages = pdf.pages;
+        let moved = || shared.stopped() || shared.page.load(Ordering::Relaxed).clamp(1, pages) != page;
+        if page == shown {
+            let next = [page + 1, page - 1].into_iter().find(|n| (1..=pdf.pages).contains(n) && *n != bad && !ready.iter().any(|r| r.0 == *n));
+            match next.map(|n| (n, pdf.draw(n, room, &moved))) {
+                None => std::thread::park_timeout(Duration::from_millis(100)),
+                Some((n, Ok(Some(p)))) => ready.push((n, p)),
+                Some((_, Ok(None))) => {}
+                Some((n, Err(_))) => bad = n,
+            }
+            continue;
+        }
+        // Not while a page is being seen: only when it is turned.
+        if pdf.stale() {
+            let Some(new) = Pdf::open(path, &closing)? else { return Ok(()) };
+            pdf = new;
+            ready.clear();
+            bad = 0;
+            continue;
+        }
+        if !ready.iter().any(|r| r.0 == page) {
+            let Some(p) = pdf.draw(page, room, &moved)? else { continue };
+            ready.push((page, p));
+        }
+        ready.retain(|r| r.0.abs_diff(page) <= 1);
+        let Some((_, p)) = ready.iter().find(|r| r.0 == page) else { continue };
+        *lock(&shared.frame) = loader().still(p.width, p.height, &p.data);
+        shared.pages.store(pdf.pages, Ordering::Relaxed);
+        shared.set(Signal::Ok, format!("{}×{}, {} {}", p.width, p.height, pdf.pages, if pdf.pages == 1 { "página" } else { "páginas" }));
+        (shown, bad) = (page, 0);
+    }
+    Ok(())
 }
 
 fn load_image(path: &str) -> anyhow::Result<(u32, u32, Vec<u8>, String)> {
@@ -372,7 +443,7 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             link(&demux, &deinterlace, Some((sound.clone(), Pace::Arrival)));
             Ok(true)
         }
-        Kind::None | Kind::Color { .. } | Kind::Image { .. } => anyhow::bail!("no es vídeo"),
+        Kind::None | Kind::Color { .. } | Kind::Image { .. } | Kind::Pdf { .. } => anyhow::bail!("no es vídeo"),
     }
 }
 

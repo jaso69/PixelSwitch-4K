@@ -14,6 +14,7 @@ mod log;
 mod mixer;
 mod ndi;
 mod output;
+mod pdf;
 mod ring;
 mod show;
 mod sound;

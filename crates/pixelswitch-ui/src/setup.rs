@@ -62,7 +62,7 @@ pub fn bus_combo(ui: &mut Ui, id: impl Hash + std::fmt::Debug, now: Bus, s: &Sta
     (chosen != now).then_some(chosen)
 }
 
-const KINDS: [&str; 9] = ["Vacía", "Capturadora", "Vídeo", "Imagen", "Red (RTSP, SRT…)", "NDI®", "Color", "Barras", "Movimiento"];
+const KINDS: [&str; 10] = ["Vacía", "Capturadora", "Vídeo", "Imagen", "PDF", "Red (RTSP, SRT…)", "NDI®", "Color", "Barras", "Movimiento"];
 
 fn index(k: &Kind) -> usize {
     match k {
@@ -70,11 +70,12 @@ fn index(k: &Kind) -> usize {
         Kind::Capture { .. } => 1,
         Kind::Video { .. } => 2,
         Kind::Image { .. } => 3,
-        Kind::Stream { .. } => 4,
-        Kind::Ndi { .. } => 5,
-        Kind::Color { .. } => 6,
-        Kind::Pattern { pattern: Pattern::Bars } => 7,
-        Kind::Pattern { pattern: Pattern::Ball } => 8,
+        Kind::Pdf { .. } => 4,
+        Kind::Stream { .. } => 5,
+        Kind::Ndi { .. } => 6,
+        Kind::Color { .. } => 7,
+        Kind::Pattern { pattern: Pattern::Bars } => 8,
+        Kind::Pattern { pattern: Pattern::Ball } => 9,
     }
 }
 
@@ -83,23 +84,25 @@ fn blank(index: usize, app: &App) -> Kind {
         1 => Kind::Capture { device: app.devices.first().map(|d| d.path.clone()).unwrap_or_default() },
         2 => Kind::Video { path: String::new() },
         3 => Kind::Image { path: String::new() },
-        4 => Kind::Stream { uri: String::new() },
-        5 => Kind::Ndi { source: String::new() },
-        6 => Kind::Color { rgb: [0, 60, 160] },
-        7 => Kind::Pattern { pattern: Pattern::Bars },
-        8 => Kind::Pattern { pattern: Pattern::Ball },
+        4 => Kind::Pdf { path: String::new(), page: 1 },
+        5 => Kind::Stream { uri: String::new() },
+        6 => Kind::Ndi { source: String::new() },
+        7 => Kind::Color { rgb: [0, 60, 160] },
+        8 => Kind::Pattern { pattern: Pattern::Bars },
+        9 => Kind::Pattern { pattern: Pattern::Ball },
         _ => Kind::None,
     }
 }
 
 /// Without the spaces and line ends that come along when an address is pasted.
 fn tidy(mut k: Kind) -> Kind {
-    if let Kind::Video { path: text } | Kind::Image { path: text } | Kind::Stream { uri: text } = &mut k {
+    if let Kind::Video { path: text } | Kind::Image { path: text } | Kind::Pdf { path: text, .. } | Kind::Stream { uri: text } = &mut k {
         *text = text.trim().into();
     }
     // An image opened as a video, or the other way round, only gives an error.
     match &k {
-        Kind::Video { path } | Kind::Image { path } => files::source(path).unwrap_or(k),
+        // One that already is a PDF stays at its page.
+        Kind::Video { path } | Kind::Image { path } | Kind::Pdf { path, .. } => files::source(path).filter(|s| !s.same(&k)).unwrap_or(k),
         _ => k,
     }
 }
@@ -156,7 +159,7 @@ fn complete(k: &Kind) -> bool {
     match k {
         Kind::Capture { device } => !device.is_empty(),
         Kind::Ndi { source } => !source.is_empty(),
-        Kind::Video { path } | Kind::Image { path } => path.trim().starts_with('/'),
+        Kind::Video { path } | Kind::Image { path } | Kind::Pdf { path, .. } => path.trim().starts_with('/'),
         Kind::Stream { uri } => uri.contains("://"),
         _ => true,
     }
@@ -179,6 +182,10 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for (i, state) in s.inputs.iter().enumerate() {
             let mut draft = app.drafts.0.get(&i).cloned().unwrap_or_else(|| state.config.clone());
+            // Turned meanwhile: applying a new name is not to bring back the page there was.
+            if draft.source.same(&state.config.source) {
+                draft.source = state.config.source.clone();
+            }
             egui::Frame::new().fill(theme::CARD).corner_radius(8).inner_margin(10).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_sized([24.0, 30.0], egui::Label::new(RichText::new((i + 1).to_string()).size(20.0).strong()));
@@ -191,7 +198,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                     });
                     if kind != index(&draft.source) {
                         draft.source = blank(kind, app);
-                        if matches!(draft.source, Kind::Video { .. } | Kind::Image { .. }) {
+                        if matches!(draft.source, Kind::Video { .. } | Kind::Image { .. } | Kind::Pdf { .. }) {
                             browse = Some(i);
                         }
                     }
@@ -204,7 +211,7 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                                 }
                             });
                         }
-                        Kind::Video { path } | Kind::Image { path } => {
+                        Kind::Video { path } | Kind::Image { path } | Kind::Pdf { path, .. } => {
                             if ui.add(egui::Button::new("Elegir…").fill(theme::BLUE)).clicked() {
                                 browse = Some(i);
                             }
@@ -233,9 +240,9 @@ pub fn inputs(app: &mut App, ui: &mut Ui) {
                         Kind::Color { rgb } => {
                             ui.color_edit_button_srgb(rgb);
                         }
-                        // Without having to say first which of the two.
+                        // Without having to say first which of them.
                         Kind::None => {
-                            if ui.button("Imagen o vídeo…").clicked() {
+                            if ui.button("Imagen, vídeo o PDF…").clicked() {
                                 browse = Some(i);
                             }
                         }

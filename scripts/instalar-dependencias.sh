@@ -10,5 +10,5 @@ apt-get install -y \
   gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
   libvulkan1 mesa-vulkan-drivers vulkan-tools \
-  intel-media-va-driver v4l-utils
+  intel-media-va-driver v4l-utils poppler-utils
 echo "OK: dependencias instaladas"

@@ -16,6 +16,7 @@ use gstreamer_video as gst_video;
 use pixelswitch_proto::{Event, FileEntry, FileKind, Folder};
 
 use crate::input::{Running, lock};
+use crate::pdf::Pdf;
 
 /// The most entries of a folder that are sent.
 const MOST: usize = 3000;
@@ -130,7 +131,13 @@ fn thumb(path: &str) -> anyhow::Result<String> {
     match FileKind::of(path) {
         Some(FileKind::Image) => shrink(image::ImageReader::open(p)?.with_guessed_format()?.decode()?),
         Some(FileKind::Video) => shrink(still(p)?),
-        _ => anyhow::bail!("no es una imagen ni un vídeo"),
+        Some(FileKind::Pdf) => {
+            let go = || false;
+            let page = Pdf::open(path, &go)?.context("cerrado")?.draw(1, (THUMB.0 * 2, THUMB.1 * 2), &go)?.context("cerrado")?;
+            let rgb = page.data.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+            shrink(image::RgbImage::from_raw(page.width, page.height, rgb).context("imagen incompleta")?.into())
+        }
+        _ => anyhow::bail!("no es una imagen, un vídeo ni un PDF"),
     }
 }
 
@@ -184,7 +191,7 @@ mod tests {
     fn a_folder() {
         let dir = std::env::temp_dir().join(format!("pixelswitch-ficheros-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Carpeta")).unwrap();
-        for f in ["logo.PNG", "notas.txt", ".oculto.png", "corto.mp4"] {
+        for f in ["logo.PNG", "notas.txt", "charla.Pdf", ".oculto.png", "corto.mp4"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         let Event::Files { entries, up, trouble, .. } = browse(Some(dir.display().to_string())) else { panic!() };
@@ -192,7 +199,7 @@ mod tests {
         let mut names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.kind)).collect();
         assert_eq!(names.remove(0), ("Carpeta", FileKind::Folder));
         names.sort_by_key(|n| n.0);
-        assert_eq!(names, [("corto.mp4", FileKind::Video), ("logo.PNG", FileKind::Image)]);
+        assert_eq!(names, [("charla.Pdf", FileKind::Pdf), ("corto.mp4", FileKind::Video), ("logo.PNG", FileKind::Image)]);
         assert!(up.is_some() && trouble.is_none());
         let Event::Files { dir, trouble, .. } = browse(Some("/no/existe".into())) else { panic!() };
         assert!(dir == "/" && trouble.is_none());

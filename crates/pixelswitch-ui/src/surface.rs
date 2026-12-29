@@ -54,6 +54,9 @@ pub enum Action {
     TitleAir,
     TitlePrevious,
     TitleNext,
+    /// Of the PDF that is seen (`State::document`).
+    PdfPrevious,
+    PdfNext,
     Logo,
     Scene(usize),
     Record,
@@ -74,7 +77,7 @@ impl Action {
         a.extend((1..=AUXES).map(Aux));
         a.extend(pixelswitch_proto::Effect::ALL.map(Effect));
         a.extend((1..=PIPS).flat_map(|n| [Pip(n), PipPreview(n)]));
-        a.extend([TitleAir, TitlePrevious, TitleNext, Logo]);
+        a.extend([TitleAir, TitlePrevious, TitleNext, PdfPrevious, PdfNext, Logo]);
         a.extend((1..=20).map(Scene));
         a.extend([Record, Stream, Master, MuteAll]);
         a.extend((1..=CHANNELS).flat_map(|n| [Gain(n), Mute(n)]));
@@ -98,6 +101,8 @@ impl Action {
             Action::TitleAir => "Rótulo al aire".into(),
             Action::TitlePrevious => "Rótulo anterior".into(),
             Action::TitleNext => "Rótulo siguiente".into(),
+            Action::PdfPrevious => "PDF: página anterior".into(),
+            Action::PdfNext => "PDF: página siguiente".into(),
             Action::Logo => "Logotipo".into(),
             Action::Scene(n) => format!("Preset {n}"),
             Action::Record => "Grabar (mantener 1 s)".into(),
@@ -359,6 +364,12 @@ impl Hub {
                 }
                 return;
             }
+            Action::PdfPrevious | Action::PdfNext => {
+                if s.document().is_none() {
+                    return;
+                }
+                Command::TurnPage { input: None, by: if action == Action::PdfNext { 1 } else { -1 } }
+            }
             Action::Logo => Command::Logo { on: !s.logo.on },
             Action::Scene(memory) => {
                 if memory > s.memories.len() {
@@ -496,6 +507,15 @@ impl Hub {
             },
             Action::TitlePrevious => face("Rótulo", "anterior", DARK),
             Action::TitleNext => face("Rótulo", "siguiente", DARK),
+            Action::PdfPrevious | Action::PdfNext => {
+                let next = action == Action::PdfNext;
+                let name = if next { "Pág. +" } else { "Pág. -" };
+                match s.document().and_then(|n| crate::pages::at(s, n)) {
+                    None => face(name, "", DIM),
+                    // At the end there is nowhere to go.
+                    Some((page, pages)) => face(name, &format!("{page} de {pages}"), if page == if next { pages } else { 1 } { DIM } else { DARK }),
+                }
+            }
             Action::Logo => face("Logo", "", if s.logo.config.path.is_none() { DIM } else { when(s.logo.on || s.logo.level > 0.0, RED) }),
             Action::Scene(n) => match s.memories.get(n.wrapping_sub(1)) {
                 None => face("", "", DIM),
@@ -811,6 +831,25 @@ mod tests {
         h.tick();
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Command::Record { on: true }]);
         assert!(h.lit(Action::Program(1)) && h.lit(Action::Preview(2)) && !h.lit(Action::Preview(1)) && !h.lit(Action::Cut));
+    }
+
+    #[test]
+    fn pages_of_a_pdf() {
+        let (mut h, rx) = hub();
+        h.press("a", Action::PdfNext, true);
+        assert!(rx.try_recv().is_err() && h.face(Action::PdfNext).fill == DIM);
+        let s = h.state.as_mut().unwrap();
+        for (i, page) in [(0, 1), (1, 9)] {
+            s.inputs[i].config.source = Kind::Pdf { path: "/a.pdf".into(), page };
+            s.inputs[i].pages = 3;
+        }
+        // That of the program, and without one there, the one in the preview.
+        assert_eq!(s.document(), Some(1));
+        assert_eq!((h.face(Action::PdfNext).bottom, h.face(Action::PdfPrevious).fill), ("1 de 3".to_string(), DIM));
+        h.press("a", Action::PdfNext, true);
+        assert_eq!(rx.try_recv(), Ok(Command::TurnPage { input: None, by: 1 }));
+        h.state.as_mut().unwrap().inputs[0].config.source = Kind::None;
+        assert_eq!(h.face(Action::PdfNext), Face { top: "Pág. +".into(), bottom: "3 de 3".into(), fill: DIM });
     }
 
     #[test]

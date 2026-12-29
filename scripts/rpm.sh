@@ -41,7 +41,7 @@ Summary:        Mesa de mezclas de vídeo por software
 License:        GPL-3.0-or-later
 URL:            https://github.com/jaso69/PixelSwitch-4K
 Requires:       libglvnd-egl libwayland-client libwayland-egl libwayland-cursor libxkbcommon
-Requires:       vulkan-loader hicolor-icon-theme
+Requires:       vulkan-loader hicolor-icon-theme poppler-utils
 Requires:       gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-bad-free-extras
 Recommends:     mesa-vulkan-drivers gstreamer1-plugin-libav gstreamer1-plugin-openh264
 Recommends:     gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly

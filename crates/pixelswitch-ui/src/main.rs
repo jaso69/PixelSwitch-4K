@@ -8,6 +8,7 @@ mod help;
 mod memory;
 mod motor;
 mod net;
+mod pages;
 mod pip;
 mod remote;
 mod setup;
@@ -225,6 +226,7 @@ enum Drawer {
     Titles,
     Scenes,
     Aux,
+    Pdf,
 }
 
 impl Drawer {
@@ -234,6 +236,7 @@ impl Drawer {
             Drawer::Titles => "Rótulos y logo",
             Drawer::Scenes => "Presets",
             Drawer::Aux => "AUX",
+            Drawer::Pdf => "PDF",
         }
     }
 
@@ -242,7 +245,7 @@ impl Drawer {
         let (air, ahead) = match self {
             Drawer::Pip => (s.pips.iter().any(|p| p.on || p.level > 0.0), s.pips.iter().any(|p| p.preview)),
             Drawer::Titles => (s.titles.air.is_some() || s.titles.level > 0.0 || s.logo.on || s.logo.level > 0.0, s.titles.preview.is_some() || s.logo.preview),
-            Drawer::Scenes | Drawer::Aux => (false, false),
+            Drawer::Scenes | Drawer::Aux | Drawer::Pdf => (false, false),
         };
         if air { Some(theme::RED) } else { ahead.then_some(theme::GREEN) }
     }
@@ -409,7 +412,8 @@ impl App {
         });
     }
 
-    /// Keys 1 to 8, preview; with Shift, program; space, CUT; Enter, AUTO.
+    /// Keys 1 to 8, preview; with Shift, program; space, CUT; Enter, AUTO; Page Up and Down,
+    /// the pages of a PDF: they are what a presenter's remote sends.
     fn shortcuts(&self, ctx: &egui::Context) {
         if self.page != Page::Mixer || ctx.egui_wants_keyboard_input() {
             return;
@@ -428,6 +432,8 @@ impl App {
                 (Some(i), _) => self.send(Command::Preview { input: i + 1 }),
                 (None, Key::Space) => self.send(Command::Cut),
                 (None, Key::Enter) => self.send(Command::Auto),
+                (None, Key::PageDown) => self.send(Command::TurnPage { input: None, by: 1 }),
+                (None, Key::PageUp) => self.send(Command::TurnPage { input: None, by: -1 }),
                 _ => {}
             }
         }
@@ -516,7 +522,7 @@ impl App {
         ui.horizontal(|ui| {
             // In line with the keys.
             ui.add_space(64.0);
-            for d in [Drawer::Pip, Drawer::Titles, Drawer::Scenes, Drawer::Aux] {
+            for d in [Drawer::Pip, Drawer::Titles, Drawer::Scenes, Drawer::Aux, Drawer::Pdf] {
                 if tab(ui, d.name(), self.drawer == d, d.light(s)).clicked() {
                     self.drawer = d;
                 }
@@ -537,10 +543,11 @@ impl App {
                         Drawer::Pip => (pip::row(self, ui, s), Page::Pip),
                         Drawer::Titles => (titles::row(self, ui, s), Page::Titles),
                         Drawer::Scenes => (memory::row(self, ui, s), Page::Memories),
+                        Drawer::Pdf => (pages::row(self, ui, s), Page::Inputs),
                         Drawer::Aux => return self.auxes(ui, s),
                     };
                     if more {
-                        self.page = page;
+                        self.go(page);
                     }
                 });
             });

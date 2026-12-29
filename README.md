@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.14.1_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.14.1-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.15.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.15.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -58,7 +58,7 @@ que hay en programa. Después hay dos maneras de recuperarlo:
   sonido ni rótulos. Para el directo; en «Mesa», la pestaña «Presets» tiene un botón para cada uno.
 
 Los monitores, el formato, los envíos por NDI, la grabación y la emisión son del sitio y no van en ellos.
-De las imágenes y los vídeos se guarda dónde están, no una copia. Caben 50.
+De las imágenes, los vídeos y los PDF se guarda dónde están, no una copia. Caben 50.
 
 ## Rótulos y logotipo
 
@@ -68,11 +68,16 @@ Si ya hay otro en el aire, uno se va y entra el siguiente. Lo que está en el ai
 
 El logotipo es una imagen, mejor un PNG sin fondo, en la esquina que se elija.
 
-## Imágenes y vídeos
+## Imágenes, vídeos y PDF
 
-En «Entradas», «Imagen o vídeo…» enseña los ficheros con su miniatura, los más recientes primero, y las
+En «Entradas», «Imagen, vídeo o PDF…» enseña los ficheros con su miniatura, los más recientes primero, y las
 memorias USB arriba del todo. Un clic lo pone en la entrada. Son los ficheros del equipo donde corre el
 motor, también cuando se maneja desde otro.
+
+Un PDF se ve página a página, a la resolución de la mesa. Se pasan en «Mesa», en la pestaña «PDF», con `Av Pág` y
+`Re Pág` (lo que envían los mandos de presentaciones), con el Stream Deck o MIDI, y por el puerto de control:
+`{"cmd":"turn_page","by":1}` o `{"cmd":"set_page","input":3,"page":12}`. Sin decir la entrada, el PDF que está en
+programa, en un PiP o en previo, por ese orden. Una presentación de PowerPoint vale guardada como PDF, sin animaciones.
 
 ## Grabar y emitir
 
@@ -170,13 +175,13 @@ como mucho, y un aviso que se repite se apunta una vez por minuto, con cuántas 
 Una salida también se cierra desde su monitor, con `Alt`+`F4`. Si era la última y la interfaz
 está cerrada, la mesa se apaga.
 
-**Teclas:** `1`–`8` previo, `Mayús`+`1`–`8` programa, `Espacio` CUT, `Intro` AUTO.
+**Teclas:** `1`–`8` previo, `Mayús`+`1`–`8` programa, `Espacio` CUT, `Intro` AUTO, `Av Pág`/`Re Pág` páginas de un PDF.
 Un clic en una entrada del multiview la pone en previo.
 En los cuadros de texto, `Ctrl`+`C`/`X`/`V` o el botón derecho para copiar y pegar.
 
 ## Qué hace
 
-- 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, red (RTSP, SRT…), NDI, color, barras y movimiento.
+- 8 entradas: capturadora o webcam (V4L2), vídeo en bucle, imagen, PDF, red (RTSP, SRT…), NDI, color, barras y movimiento.
 - PGM/PVW, CUT, AUTO, palanca, fundido a negro, 5 transiciones, 4 auxiliares con botones para enviar uno u otro, y multiview.
 - 2 PiP (una imagen dentro de otra) con recorte, borde, fundido y croma.
 - 50 presets, enteros o solo la escena.
@@ -197,7 +202,7 @@ printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
 Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `send_aux`, `pip`, `pip_preview`, `set_pip`, `remove_pip`, `save_memory`, `load_memory`, `rename_memory`, `delete_memory`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
-`set_input`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
+`set_input`, `set_page`, `turn_page`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux4`, `aux` (el elegido con `send_aux`), `black`.
 
@@ -229,6 +234,7 @@ Con `pixelswitch motor --escuchar DIRECCIÓN:PUERTO` se fija dónde escucha; des
 - `pixelswitch-ui/src/surface.rs`: los mandos, en su propio hilo. `surface/deck.rs`: Stream Deck. `surface/midi.rs`: MIDI.
   Sin aparato se prueba con `PIXELSWITCH_DECK_PRUEBA=carpeta:5x3`, que deja allí las teclas como imágenes.
 - `pixelswitch-motor/src/input.rs`: un hilo por entrada con su *pipeline* de GStreamer; deja el último fotograma.
+- `pdf.rs`: las páginas de un PDF, que dibujan los programas de Poppler (`pdfinfo` y `pdftoppm`), fuera del motor.
 - `engine.rs`: el bucle, al ritmo exacto de la mesa. Nunca espera a una entrada, a un monitor ni a la interfaz.
 - `gpu.rs`, `shader.wgsl`: con `wgpu`; cada entrada pasa al formato de la mesa y después se mezcla.
 - `ndi.rs`: fuentes de la red y envío. Recibe y envía el plugin de GStreamer, que carga la librería en marcha.

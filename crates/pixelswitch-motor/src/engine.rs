@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, RemoteState, Signal, State, Stats, Title, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, Kind, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, RemoteState, Signal, State, Stats, Title, multiview};
 use pixelswitch_proto::lock::Lock;
 use tracing::{error, warn};
 
@@ -784,7 +784,7 @@ impl Engine {
                 .zip(&self.show.inputs)
                 .map(|(s, c)| {
                     let (signal, info) = s.input.status();
-                    InputState { config: c.clone(), signal, info }
+                    InputState { config: c.clone(), signal, info, pages: s.input.pages() }
                 })
                 .collect(),
             program: m.program,
@@ -926,6 +926,8 @@ impl Engine {
                 }
                 self.set_input(input - 1, InputConfig { name: name.chars().take(NAME_CHARS).collect(), source });
             }
+            Command::SetPage { input, page } => self.turn(input, |_| page as i64)?,
+            Command::TurnPage { input, by } => self.turn(input, |now| now as i64 + by as i64)?,
             Command::SaveMemory { memory, name } => {
                 let i = memory.map(|n| self.memory(n)).transpose()?;
                 if i.is_none() && self.show.memories.len() >= MEMORIES {
@@ -1112,10 +1114,30 @@ impl Engine {
         n.checked_sub(1).filter(|i| *i < self.show.memories.len()).ok_or_else(|| format!("no existe el preset {n}"))
     }
 
+    /// To another page of a PDF: `to` says which, from the one it is at.
+    fn turn(&mut self, input: Option<usize>, to: impl Fn(usize) -> i64) -> Result<(), String> {
+        let n = input.or_else(|| self.state().document()).ok_or("ninguna entrada es un PDF")?;
+        let i = n.checked_sub(1).filter(|i| *i < self.slots.len()).ok_or_else(|| format!("no existe la entrada {n}"))?;
+        let mut config = self.show.inputs[i].clone();
+        let Kind::Pdf { page, .. } = &mut config.source else { return Err(format!("la entrada {n} no es un PDF")) };
+        let pages = self.slots[i].input.pages();
+        if pages == 0 {
+            return Err("el PDF todavía no está abierto".into());
+        }
+        // The one there was may have had more.
+        *page = to((*page).clamp(1, pages)).clamp(1, pages as i64) as usize;
+        self.set_input(i, config);
+        Ok(())
+    }
+
     fn set_input(&mut self, i: usize, new: InputConfig) {
         let (config, slot) = (&mut self.show.inputs[i], &mut self.slots[i]);
-        // Only the name changes: the picture is not interrupted.
-        if config.source != new.source {
+        // Only the name or the page changes: the picture is not interrupted.
+        if config.source.same(&new.source) {
+            if let Kind::Pdf { page, .. } = new.source {
+                slot.input.turn(page);
+            }
+        } else {
             let before = std::mem::replace(&mut slot.input, Input::idle());
             slot.input = Input::start(&self.gpu, new.source.clone(), self.show.format, self.sound.feed(i), Some(before));
         }

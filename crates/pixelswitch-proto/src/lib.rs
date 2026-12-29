@@ -150,10 +150,26 @@ pub enum Kind {
     /// A video file, played in a loop.
     Video { path: String },
     Image { path: String },
+    /// A document, one page at a time, from 1.
+    Pdf { path: String, #[serde(default = "first")] page: usize },
     /// A network stream: `rtsp://`, `srt://`, `http://`…
     Stream { uri: String },
     /// An NDI source, by its whole name: `COMPUTER (source)`.
     Ndi { source: String },
+}
+
+fn first() -> usize {
+    1
+}
+
+impl Kind {
+    /// The same, whatever page it is at.
+    pub fn same(&self, other: &Kind) -> bool {
+        match (self, other) {
+            (Kind::Pdf { path: a, .. }, Kind::Pdf { path: b, .. }) => a == b,
+            _ => self == other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -249,6 +265,9 @@ pub struct InputState {
     pub signal: Signal,
     /// The picture's format, or why there is none.
     pub info: String,
+    /// How many a PDF has; 0: it is not one, or it is not open yet.
+    #[serde(default)]
+    pub pages: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -413,6 +432,7 @@ pub enum FileKind {
     Folder,
     Image,
     Video,
+    Pdf,
 }
 
 impl FileKind {
@@ -420,6 +440,7 @@ impl FileKind {
     pub fn of(name: &str) -> Option<FileKind> {
         let end = name.rsplit_once('.')?.1.to_lowercase();
         match end.as_str() {
+            "pdf" => Some(FileKind::Pdf),
             "png" | "jpg" | "jpeg" | "webp" | "bmp" => Some(FileKind::Image),
             "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "wmv" | "flv" | "mxf" | "ogv" | "3gp" => Some(FileKind::Video),
             _ => None,
@@ -656,6 +677,16 @@ pub struct State {
     pub stats: Stats,
 }
 
+impl State {
+    /// The input whose pages are turned if it is not said which: the PDF that is seen most, or
+    /// else the first there is.
+    pub fn document(&self) -> Option<usize> {
+        let is = |n: &usize| n.checked_sub(1).and_then(|i| self.inputs.get(i)).is_some_and(|i| matches!(i.config.source, Kind::Pdf { .. }));
+        let pips = self.pips.iter().filter(|p| p.on).map(|p| p.config.source);
+        [self.program].into_iter().chain(pips).chain([self.preview]).chain(1..=self.inputs.len()).find(is)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
@@ -697,6 +728,10 @@ pub enum Command {
     RenameMemory { memory: usize, name: String },
     DeleteMemory { memory: usize },
     SetInput { input: usize, name: String, source: Kind },
+    /// Goes to that page of a PDF, from 1. Without `input`, that of `State::document`.
+    SetPage { #[serde(default)] input: Option<usize>, page: usize },
+    /// Some pages on, or back if it is negative.
+    TurnPage { #[serde(default)] input: Option<usize>, by: i32 },
     SetOutput { monitor: String, bus: Option<Bus> },
     /// Sends a bus by NDI, or stops sending it.
     SetNdi { bus: Bus, on: bool },
@@ -830,6 +865,11 @@ mod tests {
         assert_eq!(parse(r#"{"cmd":"title","title":3}"#), Command::Title { title: Some(3) });
         assert_eq!(parse(r#"{"cmd":"title"}"#), Command::Title { title: None });
         assert_eq!((FileKind::of("a.b.JPG"), FileKind::of("x.MOV"), FileKind::of("mp4")), (Some(FileKind::Image), Some(FileKind::Video), None));
+        assert_eq!(parse(r#"{"cmd":"turn_page","by":-1}"#), Command::TurnPage { input: None, by: -1 });
+        assert_eq!(parse(r#"{"cmd":"set_page","input":2,"page":7}"#), Command::SetPage { input: Some(2), page: 7 });
+        let pdf = |page| Kind::Pdf { path: "/a.pdf".into(), page };
+        assert_eq!(parse(r#"{"cmd":"set_input","input":1,"name":"","source":{"type":"pdf","path":"/a.pdf"}}"#), Command::SetInput { input: 1, name: String::new(), source: pdf(1) });
+        assert!(pdf(1).same(&pdf(9)) && pdf(1) != pdf(9) && !pdf(1).same(&Kind::None));
         assert_eq!(parse(r#"{"cmd":"set_ndi","bus":"program","on":true}"#), Command::SetNdi { bus: Bus::Program, on: true });
         assert_eq!(parse(r#"{"cmd":"set_input","input":1,"name":"A","source":{"type":"capture","device":"/dev/video0"}}"#), Command::SetInput { input: 1, name: "A".into(), source: Kind::Capture { device: "/dev/video0".into() } });
     }

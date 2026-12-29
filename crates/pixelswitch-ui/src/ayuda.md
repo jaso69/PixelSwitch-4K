@@ -1,7 +1,7 @@
 # Primeros pasos
 
 ## De cero a la primera imagen
-1. En **Entradas**, elige qué es cada una: una capturadora, un vídeo, una imagen, una cámara de red… y pulsa **Aplicar**.
+1. En **Entradas**, elige qué es cada una: una capturadora, un vídeo, una imagen, un PDF, una cámara de red… y pulsa **Aplicar**.
 2. En **Salidas y formato**, comprueba el formato y elige qué se ve en cada monitor. El del público suele llevar **Programa**.
 3. En **Sonido**, marca abajo por dónde sale. De fábrica no sale por ninguno.
 4. En **Mesa**, pulsa una entrada en la fila **PVW** y después **CUT** o **AUTO**.
@@ -40,6 +40,7 @@ Lleva el programa entero a negro, con PiP, rótulos y logotipo, y apaga el sonid
 - **Mayús + 1** a **8**: esa entrada, a programa.
 - **Espacio**: CUT.
 - **Intro**: AUTO.
+- **Av Pág** y **Re Pág**: página siguiente y anterior del PDF. Es lo que envían los mandos de presentaciones.
 - **F1**: esta ayuda, desde cualquier página. Otra vez **F1**, para volver.
 
 Las de mezclar solo funcionan en la página **Mesa**.
@@ -52,7 +53,7 @@ Se ve desde cualquier página:
 - A la derecha, el sonido general y los fotogramas por segundo. Si se pierden, lo dice en ámbar.
 
 ## Las pestañas de debajo
-**PiP**, **Rótulos y logo**, **Presets** y **AUX** tienen a mano lo que se usa en directo. Un punto rojo avisa de que ahí hay algo en el aire; uno verde, de que está solo en previo.
+**PiP**, **Rótulos y logo**, **Presets**, **AUX** y **PDF** tienen a mano lo que se usa en directo. Un punto rojo avisa de que ahí hay algo en el aire; uno verde, de que está solo en previo.
 
 ## Auxiliares (AUX)
 Son cuatro señales aparte del programa. En la pestaña **AUX** de debajo se elige qué lleva cada una: una cámara, el portátil, el programa…
@@ -129,8 +130,8 @@ No van en ellos los monitores, el formato, los envíos por NDI, la grabación ni
 
 En **Mesa**, la pestaña **Presets** tiene un botón para los primeros, que cargan solo la escena.
 
-## Imágenes y vídeos
-Se guarda dónde están, no una copia. Si se mueve el fichero o se saca la memoria USB, esa entrada no se verá.
+## Imágenes, vídeos y PDF
+Se guarda dónde están, no una copia. De un PDF, también su página. Si se mueve el fichero o se saca la memoria USB, esa entrada no se verá.
 
 # Entradas
 
@@ -138,14 +139,26 @@ Se guarda dónde están, no una copia. Si se mueve el fichero o se saca la memor
 - **Capturadora:** cualquiera compatible con Linux, webcams y tarjetas DeckLink. Si la acabas de enchufar, pulsa **Buscar capturadoras**.
 - **Vídeo:** un fichero, que se repite en bucle.
 - **Imagen:** PNG, JPG, WebP o BMP.
+- **PDF:** un documento o una presentación, página a página.
 - **Red:** una cámara o un equipo que emite, con su dirección completa: rtsp://, srt://, http://…
 - **NDI®:** una fuente de la red local. Hay que instalar su librería: está en **NDI y DeckLink**.
 - **Color**, **Barras** y **Movimiento:** para fondos y pruebas.
 
 Los cambios no se hacen hasta pulsar **Aplicar**.
 
-## Elegir imágenes y vídeos
-**Imagen o vídeo…** enseña los ficheros con su miniatura, los más recientes primero, y las memorias USB arriba del todo.
+## Elegir imágenes, vídeos y PDF
+**Imagen, vídeo o PDF…** enseña los ficheros con su miniatura, los más recientes primero, y las memorias USB arriba del todo.
+
+## Pasar las páginas de un PDF
+- En **Mesa**, en la pestaña **PDF** de debajo: **Anterior**, **Siguiente**, o un clic en el número para escribir la página.
+- Con **Av Pág** y **Re Pág**, o con un mando de presentaciones conectado a este equipo.
+- Con una tecla del Stream Deck o un botón MIDI: en **Mandos**, elige **PDF: página siguiente** y **PDF: página anterior**.
+
+Si hay varios PDF, las teclas y los mandos pasan el que está en programa; si no, el de un PiP en el aire; si no, el de previo.
+
+La página cambia de golpe, también en el aire. Para un cambio suave, pon el mismo PDF en dos entradas y alterna entre ellas.
+
+Una presentación de PowerPoint o LibreOffice vale guardándola como PDF, sin sus animaciones. Si tiene contraseña, guarda una copia sin ella. Si se guarda otra versión del fichero, se ve al pasar de página.
 
 ## Sin señal
 La entrada queda en negro con «SIN SEÑAL» y se reintenta sola: no hay que hacer nada al volver a enchufarla. Al final de su línea pone el motivo.

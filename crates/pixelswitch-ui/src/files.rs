@@ -67,11 +67,12 @@ pub fn stem(path: &str) -> &str {
     name.rsplit_once('.').map_or(name, |n| n.0)
 }
 
-/// What an input has to be for that file; None: neither a picture nor a video.
+/// What an input has to be for that file; None: it cannot be shown.
 pub fn source(path: &str) -> Option<Kind> {
     match FileKind::of(path)? {
         FileKind::Image => Some(Kind::Image { path: path.into() }),
         FileKind::Video => Some(Kind::Video { path: path.into() }),
+        FileKind::Pdf => Some(Kind::Pdf { path: path.into(), page: 1 }),
         FileKind::Folder => None,
     }
 }
@@ -84,7 +85,7 @@ fn chosen(app: &mut App, purpose: Purpose, path: &str) {
             let now = &s.inputs[i].config;
             let typed = app.drafts.name(i).unwrap_or(&now.name).trim().to_string();
             // A name given by hand stays; one that came from a file goes with it.
-            let from_file = matches!(&now.source, Kind::Image { path } | Kind::Video { path } if stem(path).chars().take(40).eq(typed.chars()));
+            let from_file = matches!(&now.source, Kind::Image { path } | Kind::Video { path } | Kind::Pdf { path, .. } if stem(path).chars().take(40).eq(typed.chars()));
             let name = if typed.is_empty() || from_file { stem(path).chars().take(40).collect() } else { typed };
             app.send(Command::SetInput { input: i + 1, name, source });
             app.drafts.forget(i);
@@ -123,16 +124,23 @@ fn cell(ui: &mut Ui, e: &FileEntry, thumb: Option<&TextureHandle>) -> bool {
                     painter.rect_stroke(Rect::from_center_size(c, Vec2::new(46.0, 32.0)), 3.0, Stroke::new(2.0, ink), StrokeKind::Inside);
                     painter.circle_filled(c + Vec2::new(-11.0, -6.0), 4.0, ink);
                 }
+                FileKind::Pdf => {
+                    painter.rect_stroke(Rect::from_center_size(c, Vec2::new(32.0, 44.0)), 3.0, Stroke::new(2.0, ink), StrokeKind::Inside);
+                    for y in [-9.0, 0.0, 9.0] {
+                        painter.line_segment([c + Vec2::new(-9.0, y), c + Vec2::new(9.0, y)], Stroke::new(2.0, ink));
+                    }
+                }
                 FileKind::Video => {
                     painter.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-10.0, -14.0), c + Vec2::new(16.0, 0.0), c + Vec2::new(-10.0, 14.0)], ink, Stroke::NONE));
                 }
             }
         }
     }
-    if e.kind == FileKind::Video {
-        let tag = Rect::from_min_size(frame.min + Vec2::splat(3.0), Vec2::new(44.0, 16.0));
-        painter.rect_filled(tag, 3.0, Color32::from_black_alpha(170));
-        painter.text(tag.center(), Align2::CENTER_CENTER, "VÍDEO", FontId::proportional(10.0), Color32::WHITE);
+    let tag = match e.kind { FileKind::Video => "VÍDEO", FileKind::Pdf => "PDF", _ => "" };
+    if !tag.is_empty() {
+        let place = Rect::from_min_size(frame.min + Vec2::splat(3.0), Vec2::new(44.0, 16.0));
+        painter.rect_filled(place, 3.0, Color32::from_black_alpha(170));
+        painter.text(place.center(), Align2::CENTER_CENTER, tag, FontId::proportional(10.0), Color32::WHITE);
     }
     let mut job = egui::text::LayoutJob::simple(e.name.clone(), FontId::proportional(12.5), theme::TEXT, CELL.x - 12.0);
     job.wrap.max_rows = 2;
@@ -153,7 +161,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         ui.set_height(screen.y - 90.0);
         ui.horizontal(|ui| {
             ui.heading(match b.purpose {
-                Purpose::Input(i) if i < INPUTS => format!("Imagen o vídeo para la entrada {}", i + 1),
+                Purpose::Input(i) if i < INPUTS => format!("Imagen, vídeo o PDF para la entrada {}", i + 1),
                 Purpose::Recordings => "Carpeta para las grabaciones".into(),
                 _ => "Imagen del logotipo".into(),
             });
@@ -215,7 +223,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                 let filter = b.filter.to_lowercase();
                 let useful = |k: FileKind| match b.purpose {
                     Purpose::Input(_) => true,
-                    Purpose::Logo => k != FileKind::Video,
+                    Purpose::Logo => matches!(k, FileKind::Folder | FileKind::Image),
                     Purpose::Recordings => k == FileKind::Folder,
                 };
                 let fits = |e: &&FileEntry| useful(e.kind) && (filter.is_empty() || e.name.to_lowercase().contains(&filter));
@@ -224,7 +232,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     shown.sort_by_key(|e| (e.kind != FileKind::Folder, e.name.to_lowercase()));
                 }
                 if shown.is_empty() {
-                    ui.colored_label(theme::MUTED, if b.purpose == Purpose::Recordings { "No tiene más carpetas dentro." } else { "Aquí no hay imágenes ni vídeos." });
+                    ui.colored_label(theme::MUTED, if b.purpose == Purpose::Recordings { "No tiene más carpetas dentro." } else if b.purpose == Purpose::Logo { "Aquí no hay imágenes." } else { "Aquí no hay imágenes, vídeos ni PDF." });
                 }
                 let gap = ui.spacing().item_spacing.x;
                 let columns = (((ui.available_width() - 14.0 + gap) / (CELL.x + gap)) as usize).max(1);
@@ -268,6 +276,7 @@ mod tests {
         assert_eq!(stem("/a/Logo final.v2.png"), "Logo final.v2");
         assert_eq!(source("/a/b.JPG"), Some(Kind::Image { path: "/a/b.JPG".into() }));
         assert_eq!(source("/a/b.mov"), Some(Kind::Video { path: "/a/b.mov".into() }));
-        assert_eq!(source("/a/b.pdf"), None);
+        assert_eq!(source("/a/b.PDF"), Some(Kind::Pdf { path: "/a/b.PDF".into(), page: 1 }));
+        assert_eq!(source("/a/b.odt"), None);
     }
 }
