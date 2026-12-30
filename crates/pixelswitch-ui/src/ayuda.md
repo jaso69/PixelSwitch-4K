@@ -56,13 +56,13 @@ Se ve desde cualquier página:
 **PiP**, **Rótulos y logo**, **Presets**, **AUX** y **PDF** tienen a mano lo que se usa en directo. Un punto rojo avisa de que ahí hay algo en el aire; uno verde, de que está solo en previo.
 
 ## Auxiliares (AUX)
-Son cuatro señales aparte del programa. En la pestaña **AUX** de debajo se elige qué lleva cada una: una cámara, el portátil, el programa…
+Son ocho señales aparte del programa. En la pestaña **AUX** de debajo se elige qué lleva cada una: una cámara, el portátil, el programa…
 
 ## Enviar a Teams con los botones AUX
-Los cuatro botones **AUX** de encima de PGM eligen cuál de esas señales sale hacia otro equipo, por ejemplo el PC de la videollamada. La que sale está en rojo, y cambia al momento sin tocar el programa.
+Los ocho botones **AUX** de encima de PGM eligen cuál de esas señales sale hacia otro equipo, por ejemplo el PC de la videollamada. La que sale está en rojo, y cambia al momento sin tocar el programa.
 1. En la pestaña **AUX**, elige qué lleva cada uno.
 2. En **Salidas y formato**, pon **AUX (botones)** en el monitor o la tarjeta que va al otro equipo, o márcala en NDI.
-3. En la **Mesa**, pulsa **AUX 1** a **AUX 4**.
+3. En la **Mesa**, pulsa **AUX 1** a **AUX 8**. Con el ratón quieto sobre el rótulo **AUX** dice por dónde sale.
 
 El sonido no cambia con ellos. Los presets pueden cambiar lo que lleva cada uno, pero no cuál está pulsado.
 

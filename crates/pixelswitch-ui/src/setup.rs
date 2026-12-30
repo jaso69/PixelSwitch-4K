@@ -52,13 +52,13 @@ fn buses(aux: bool) -> Vec<Bus> {
 }
 
 /// Some: another one was chosen.
-pub fn bus_combo(ui: &mut Ui, id: impl Hash + std::fmt::Debug, now: Bus, s: &State, aux: bool) -> Option<Bus> {
+pub fn bus_combo(ui: &mut Ui, id: impl Hash + std::fmt::Debug, width: f32, now: Bus, s: &State, aux: bool) -> Option<Bus> {
     let mut chosen = now;
-    ComboBox::from_id_salt(id).width(120.0).selected_text(bus_name(now, s)).show_ui(ui, |ui| {
+    ComboBox::from_id_salt(id).width(width).truncate().selected_text(RichText::new(bus_name(now, s)).size(12.0)).show_ui(ui, |ui| {
         for b in buses(aux) {
             ui.selectable_value(&mut chosen, b, bus_name(b, s));
         }
-    });
+    }).response.on_hover_text(bus_name(now, s));
     (chosen != now).then_some(chosen)
 }
 

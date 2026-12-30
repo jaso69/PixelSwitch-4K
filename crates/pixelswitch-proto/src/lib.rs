@@ -11,7 +11,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 pub const INPUTS: usize = 8;
-pub const AUXES: usize = 4;
+pub const AUXES: usize = 8;
 /// Sound channels: one for each input, and two of their own.
 pub const CHANNELS: usize = INPUTS + 2;
 /// A fader down here is closed.
@@ -816,10 +816,10 @@ mod tests {
 
     #[test]
     fn buses_as_text() {
-        for b in [Bus::Black, Bus::Program, Bus::Preview, Bus::Multiview, Bus::Input(8), Bus::Aux(4), Bus::Sent] {
+        for b in [Bus::Black, Bus::Program, Bus::Preview, Bus::Multiview, Bus::Input(8), Bus::Aux(8), Bus::Sent] {
             assert_eq!(b.to_string().parse(), Ok(b));
         }
-        for bad in ["input0", "input9", "aux5", "input", "pgm", ""] {
+        for bad in ["input0", "input9", "aux9", "input", "pgm", ""] {
             assert!(bad.parse::<Bus>().is_err(), "{bad}");
         }
     }

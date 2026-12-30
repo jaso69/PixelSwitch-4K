@@ -270,6 +270,18 @@ fn tab(ui: &mut Ui, name: &str, open: bool, light: Option<Color32>) -> Response 
     })
 }
 
+/// Where the auxiliary of the buttons comes out.
+fn sent_by(s: &State) -> String {
+    let mut by: Vec<String> = s.outputs.iter().filter(|o| o.bus == Some(Bus::Sent)).map(|o| {
+        let name = o.name.as_ref().unwrap_or(&o.monitor);
+        if o.connected { name.clone() } else { format!("{name} (desconectado)") }
+    }).collect();
+    if s.ndi_outputs.contains(&Bus::Sent) {
+        by.push("NDI".into());
+    }
+    if by.is_empty() { "No sale por ninguna parte: se elige en «Salidas y formato», con «AUX (botones)»".into() } else { format!("Sale por {}", by.join(", ")) }
+}
+
 impl App {
     /// The engine is this computer's.
     pub fn here(&self) -> bool {
@@ -487,10 +499,10 @@ impl App {
         });
     }
 
-    /// Which auxiliary is sent, and by where.
-    fn sending(&mut self, ui: &mut Ui, s: &State, width: f32) {
+    /// Which auxiliary is sent.
+    fn sending(&self, ui: &mut Ui, s: &State, width: f32) {
         ui.horizontal(|ui| {
-            ui.add_sized([56.0, 58.0], egui::Label::new(RichText::new("AUX").strong().color(theme::MUTED)));
+            ui.add_sized([56.0, 58.0], egui::Label::new(RichText::new("AUX").strong().color(theme::MUTED))).on_hover_text(sent_by(s));
             for (i, bus) in s.aux.iter().enumerate() {
                 let n = i + 1;
                 let lost = matches!(bus, Bus::Input(k) if s.inputs.get(k - 1).is_some_and(|i| i.signal == Signal::Lost));
@@ -498,20 +510,6 @@ impl App {
                 if key(ui, Vec2::new(width, 58.0), &format!("AUX {n}"), &name, (s.sent == n).then_some(theme::RED)).clicked() {
                     self.send(Command::SendAux { aux: n });
                 }
-            }
-            let mut by: Vec<String> = s.outputs.iter().filter(|o| o.bus == Some(Bus::Sent)).map(|o| {
-                let name = o.name.as_ref().unwrap_or(&o.monitor);
-                if o.connected { name.clone() } else { format!("{name} (desconectado)") }
-            }).collect();
-            if s.ndi_outputs.contains(&Bus::Sent) {
-                by.push("NDI".into());
-            }
-            if by.is_empty() {
-                if ui.button("Elegir por dónde sale…").on_hover_text("En «Salidas y formato», pon «AUX (botones)» en un monitor o por NDI").clicked() {
-                    self.go(Page::Outputs);
-                }
-            } else {
-                ui.add(egui::Label::new(RichText::new(format!("Sale por {}", by.join(", "))).color(theme::MUTED)).truncate());
             }
         });
     }
@@ -556,11 +554,16 @@ impl App {
 
     fn auxes(&self, ui: &mut Ui, s: &State) {
         ui.horizontal(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let width = (ui.available_width() + gap) / s.aux.len().max(1) as f32 - gap;
             for (i, now) in s.aux.iter().enumerate() {
                 ui.vertical(|ui| {
+                    // Never wider: it would push what is beside out of the window.
+                    ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().button_padding.x = 6.0;
                     ui.label(RichText::new(format!("AUX {}", i + 1)).small().color(theme::MUTED));
-                    if let Some(source) = setup::bus_combo(ui, ("aux", i), *now, s, false) {
+                    if let Some(source) = setup::bus_combo(ui, ("aux", i), width, *now, s, false) {
                         self.send(Command::Aux { aux: i + 1, source });
                     }
                 });

@@ -558,20 +558,20 @@ mod tests {
     fn wrong_numbers() {
         let mut m = Mixer::default();
         assert!(m.set_preview(0).is_err() && m.set_program(9).is_err());
-        assert!(m.set_aux(0, Bus::Program).is_err() && m.set_aux(5, Bus::Program).is_err() && m.set_aux(1, Bus::Aux(2)).is_err());
+        assert!(m.set_aux(0, Bus::Program).is_err() && m.set_aux(9, Bus::Program).is_err() && m.set_aux(1, Bus::Aux(2)).is_err());
         m.set_aux(2, Bus::Input(4)).unwrap();
         assert_eq!(m.resolve(Bus::Aux(2)), Bus::Input(4));
         assert_eq!(m.resolve(Bus::Sent), Bus::Program);
         m.send_aux(2).unwrap();
         assert_eq!(m.resolve(Bus::Sent), Bus::Input(4));
-        assert!(m.send_aux(0).is_err() && m.send_aux(5).is_err() && m.set_aux(1, Bus::Sent).is_err());
+        assert!(m.send_aux(0).is_err() && m.send_aux(9).is_err() && m.set_aux(1, Bus::Sent).is_err());
         m.load(&Mixer::default(), true).unwrap();
         assert_eq!((m.sent, m.resolve(Bus::Sent)), (2, Bus::Program));
     }
 
     #[test]
     fn repairs_settings() {
-        let mut m: Mixer = serde_json::from_str(r#"{"program":40,"aux":["aux1","aux"],"sent":7}"#).unwrap();
+        let mut m: Mixer = serde_json::from_str(r#"{"program":40,"aux":["aux1","aux"],"sent":9}"#).unwrap();
         m.repair();
         assert_eq!((m.program, m.aux, m.sent), (1, vec![Bus::Program; AUXES], 1));
     }
