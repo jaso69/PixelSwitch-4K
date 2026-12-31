@@ -51,6 +51,8 @@ pub enum Action {
     Effect(Effect),
     Pip(usize),
     PipPreview(usize),
+    /// Changes places with the program.
+    PipSwap(usize),
     TitleAir,
     TitlePrevious,
     TitleNext,
@@ -76,7 +78,7 @@ impl Action {
         a.extend((1..=INPUTS).map(Program));
         a.extend((1..=AUXES).map(Aux));
         a.extend(pixelswitch_proto::Effect::ALL.map(Effect));
-        a.extend((1..=PIPS).flat_map(|n| [Pip(n), PipPreview(n)]));
+        a.extend((1..=PIPS).flat_map(|n| [Pip(n), PipSwap(n), PipPreview(n)]));
         a.extend([TitleAir, TitlePrevious, TitleNext, PdfPrevious, PdfNext, Logo]);
         a.extend((1..=20).map(Scene));
         a.extend([Record, Stream, Master, MuteAll]);
@@ -98,6 +100,7 @@ impl Action {
             Action::Effect(e) => format!("Transición: {}", e.label()),
             Action::Pip(n) => format!("PiP {n} al aire"),
             Action::PipPreview(n) => format!("PiP {n} en previo"),
+            Action::PipSwap(n) => format!("PiP {n}: invertir con programa"),
             Action::TitleAir => "Rótulo al aire".into(),
             Action::TitlePrevious => "Rótulo anterior".into(),
             Action::TitleNext => "Rótulo siguiente".into(),
@@ -354,6 +357,7 @@ impl Hub {
             Action::Effect(effect) => Command::Transition { effect, ms: s.ms },
             Action::Pip(pip) => Command::Pip { pip, on: !s.pips.get(pip.wrapping_sub(1)).is_some_and(|p| p.on) },
             Action::PipPreview(pip) => Command::PipPreview { pip, on: !s.pips.get(pip.wrapping_sub(1)).is_some_and(|p| p.preview) },
+            Action::PipSwap(pip) => Command::SwapPip { pip },
             Action::TitleAir => {
                 let Some(t) = s.titles.list.get(self.title) else { return };
                 Command::Title { title: (s.titles.air.as_ref() != Some(t)).then_some(self.title + 1) }
@@ -500,6 +504,10 @@ impl Hub {
                 }
                 let name = s.inputs.get(p.config.source - 1).map(|i| i.config.name.as_str()).unwrap_or_default();
                 if matches!(action, Action::Pip(_)) { face(&format!("PiP {n}"), name, when(p.on || p.level > 0.0, RED)) } else { face(&format!("PiP {n}"), "previo", when(p.preview, GREEN)) }
+            }
+            Action::PipSwap(n) => {
+                let ready = s.pips.get(n.wrapping_sub(1)).is_some_and(|p| p.on && !p.config.key.on);
+                face(&format!("PiP {n}"), "invertir", if ready { DARK } else { DIM })
             }
             Action::TitleAir => match s.titles.list.get(self.title) {
                 None => face("Rótulo", "", DIM),

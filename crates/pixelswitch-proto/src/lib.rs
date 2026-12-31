@@ -706,6 +706,9 @@ pub enum Command {
     Pip { pip: usize, on: bool },
     /// Shows it in the preview, to get it ready.
     PipPreview { pip: usize, on: bool },
+    /// What is in it goes to the program, and what was in the program, into it. It
+    /// lasts what a transition does.
+    SwapPip { pip: usize },
     /// Empties it: if it is on air, it goes first as it usually does.
     RemovePip { pip: usize },
     /// Everything about it: what is not said goes back to what it was at first.
@@ -857,6 +860,7 @@ mod tests {
         );
         assert_eq!(parse(r#"{"cmd":"pip","pip":1,"on":true}"#), Command::Pip { pip: 1, on: true });
         assert_eq!(parse(r#"{"cmd":"set_pip","pip":2,"source":3,"size":0.5}"#), Command::SetPip { pip: 2, config: Pip { source: 3, size: 0.5, ..Default::default() } });
+        assert_eq!(parse(r#"{"cmd":"swap_pip","pip":1}"#), Command::SwapPip { pip: 1 });
         assert_eq!(parse(r#"{"cmd":"remove_pip","pip":1}"#), Command::RemovePip { pip: 1 });
         let keyed = Pip { key: Key { on: true, color: [0, 0, 255], ..Default::default() }, ..Default::default() };
         assert_eq!(parse(r#"{"cmd":"set_pip","pip":1,"key":{"on":true,"color":[0,0,255]}}"#), Command::SetPip { pip: 1, config: keyed });

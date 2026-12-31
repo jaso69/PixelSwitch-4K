@@ -108,16 +108,32 @@ fn source_name(s: &State, n: usize) -> String {
     if name.is_empty() { format!("Entrada {n}") } else { format!("{n} · {name}") }
 }
 
-/// On air and preview, for one of them.
-fn switches(app: &App, ui: &mut Ui, i: usize, p: &PipState, name: String, width: f32) {
+/// Puts one of them on air, or takes it off.
+fn air(app: &App, ui: &mut Ui, i: usize, p: &PipState, name: String, width: f32) {
     let lit = p.on || p.level > 0.0;
     let air = egui::Button::new(RichText::new(name).color(if lit { Color32::WHITE } else { theme::TEXT })).truncate().fill(if lit { theme::RED } else { theme::KEY });
     if ui.add_sized([width, 32.0], air).on_hover_text(if p.on { "Quitar del aire" } else { "Poner en el aire" }).clicked() {
         app.send(Command::Pip { pip: i + 1, on: !p.on });
     }
+}
+
+/// To see it only in the preview.
+fn look(app: &App, ui: &mut Ui, i: usize, p: &PipState) {
     let look = egui::Button::new("Previo").fill(if p.preview { theme::GREEN } else { theme::KEY });
     if ui.add_sized([74.0, 32.0], look).on_hover_text("Verla solo en el previo, para prepararla").clicked() {
         app.send(Command::PipPreview { pip: i + 1, on: !p.preview });
+    }
+}
+
+/// Changes places with the program.
+fn swap(app: &mut App, ui: &mut Ui, i: usize, p: &PipState) {
+    let button = egui::Button::new("Invertir").fill(theme::KEY).min_size(Vec2::new(74.0, 32.0));
+    let why = if p.config.key.on { "Con croma no se puede invertir: se vería la tela" } else { "Primero hay que poner el PiP en el aire" };
+    let response = ui.add_enabled(p.on && !p.config.key.on, button);
+    if response.on_hover_text("Lo del PiP pasa a pantalla completa, y lo del programa al PiP. Otra vez, y vuelve como estaba").on_disabled_hover_text(why).clicked() {
+        // What was being adjusted had the other input.
+        app.pip.draft = None;
+        app.send(Command::SwapPip { pip: i + 1 });
     }
 }
 
@@ -133,7 +149,8 @@ pub fn row(app: &mut App, ui: &mut Ui, s: &State) -> bool {
                 }
                 continue;
             }
-            switches(app, ui, i, p, format!("PiP {}: {}", i + 1, source_name(s, p.config.source)), width);
+            air(app, ui, i, p, format!("PiP {}: {}", i + 1, source_name(s, p.config.source)), width);
+            swap(app, ui, i, p);
         }
         adjust |= ui.button("Ajustar").clicked();
     });
@@ -165,7 +182,8 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         if now.config.source == 0 {
             return;
         }
-        switches(app, ui, which, now, if now.on { "En el aire" } else { "Poner en el aire" }.into(), 150.0);
+        air(app, ui, which, now, if now.on { "En el aire" } else { "Poner en el aire" }.into(), 150.0);
+        look(app, ui, which, now);
         if app.pip.picking().is_some() {
             ui.colored_label(theme::WARN, "Esta es la entrada: pulsa sobre el color que hay que quitar.");
             if ui.button("Cancelar").clicked() {

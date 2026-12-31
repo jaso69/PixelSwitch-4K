@@ -174,6 +174,27 @@ impl Mark {
     }
 }
 
+/// A picture in picture and the program changing places: what there was goes out while what
+/// there is now, already in its place, comes in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swap {
+    /// Which of them, from 0.
+    pub pip: usize,
+    /// What the program had, and what the box had.
+    pub program: usize,
+    pub source: usize,
+    /// 0 to 1.
+    pub position: f32,
+}
+
+impl Swap {
+    /// How much is seen of what comes in: it starts and ends slowly.
+    pub fn seen(&self) -> f32 {
+        let p = self.position.clamp(0.0, 1.0);
+        p * p * (3.0 - 2.0 * p)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mixer {
@@ -192,6 +213,8 @@ pub struct Mixer {
     #[serde(skip)]
     pub running: bool,
     #[serde(skip)]
+    pub swapping: Option<Swap>,
+    #[serde(skip)]
     pub ftb: bool,
     #[serde(skip)]
     pub ftb_level: f32,
@@ -199,7 +222,7 @@ pub struct Mixer {
 
 impl Default for Mixer {
     fn default() -> Mixer {
-        Mixer { program: 1, preview: 2, effect: Effect::Mix, ms: 1000, aux: vec![Bus::Program; AUXES], sent: 1, pips: (0..PIPS).map(first).collect(), titles: Titles::default(), logo: Mark::default(), position: 0.0, running: false, ftb: false, ftb_level: 0.0 }
+        Mixer { program: 1, preview: 2, effect: Effect::Mix, ms: 1000, aux: vec![Bus::Program; AUXES], sent: 1, pips: (0..PIPS).map(first).collect(), titles: Titles::default(), logo: Mark::default(), position: 0.0, running: false, swapping: None, ftb: false, ftb_level: 0.0 }
     }
 }
 
@@ -249,9 +272,32 @@ impl Mixer {
         Ok(())
     }
 
+    /// The program and what is in that box change places, in what a transition lasts. The box
+    /// stays as it is. Asked for again halfway, it goes back from where it is.
+    pub fn swap_pip(&mut self, n: usize) -> Result<(), String> {
+        self.idle()?;
+        if self.swapping.as_ref().is_some_and(|s| s.pip + 1 != n) {
+            return Err("el otro PiP todavía se está invirtiendo".into());
+        }
+        let (program, ms) = (self.program, self.ms);
+        let position = self.swapping.as_ref().map_or(0.0, |s| 1.0 - s.position);
+        let p = self.pip(n)?;
+        if !p.on {
+            return Err("ese PiP no está en el aire: ponlo antes de invertirlo".into());
+        }
+        // The cloth would be seen whole, and the other one would lose that color.
+        if p.config.key.on {
+            return Err("ese PiP lleva croma y no se puede invertir: se vería la tela".into());
+        }
+        let source = std::mem::replace(&mut p.config.source, program);
+        self.program = source;
+        self.swapping = (ms > 0 && source != program).then_some(Swap { pip: n - 1, program, source, position });
+        Ok(())
+    }
+
     /// What is kept of it: nothing of what is halfway.
     pub fn kept(&self) -> Mixer {
-        let mut m = Mixer { position: 0.0, running: false, ftb: false, ftb_level: 0.0, ..self.clone() };
+        let mut m = Mixer { position: 0.0, running: false, swapping: None, ftb: false, ftb_level: 0.0, ..self.clone() };
         for (i, p) in m.pips.iter_mut().enumerate() {
             *p = if p.going { first(i) } else { Layer { config: p.config.clone(), on: p.on, ..Default::default() } };
         }
@@ -294,6 +340,7 @@ impl Mixer {
         std::mem::swap(&mut self.program, &mut self.preview);
         self.position = 0.0;
         self.running = false;
+        self.swapping = None;
     }
 
     /// Both pictures are on air in the middle of a transition: changing either would be
@@ -306,7 +353,8 @@ impl Mixer {
         self.swap();
     }
 
-    /// Finishes a transition left halfway with the lever, too.
+    /// Finishes a transition left halfway with the lever, too. With a picture in picture
+    /// changing places, it waits for it.
     pub fn auto(&mut self) {
         if self.ms == 0 { self.swap() } else { self.running = true }
     }
@@ -314,6 +362,9 @@ impl Mixer {
     pub fn tbar(&mut self, position: f32) -> Result<(), String> {
         if !position.is_finite() {
             return Err("posición de la palanca no válida".into());
+        }
+        if self.swapping.is_some() && position > 0.0 {
+            return Err("el PiP todavía se está invirtiendo".into());
         }
         self.running = false;
         self.position = position.clamp(0.0, 1.0);
@@ -326,6 +377,7 @@ impl Mixer {
     pub fn set_program(&mut self, n: usize) -> Result<(), String> {
         self.idle()?;
         self.program = input(n)?;
+        self.swapping = None;
         Ok(())
     }
 
@@ -353,7 +405,12 @@ impl Mixer {
 
     /// One frame more, `seconds` long.
     pub fn step(&mut self, seconds: f32) {
-        if self.running {
+        if let Some(s) = &mut self.swapping {
+            s.position += seconds * 1000.0 / self.ms.max(1) as f32;
+            if s.position >= 0.999 {
+                self.swapping = None;
+            }
+        } else if self.running {
             self.position += seconds * 1000.0 / self.ms.max(1) as f32;
             if self.position >= 0.999 {
                 self.swap();
@@ -422,6 +479,51 @@ mod tests {
         m.pips[1].set(config.clone());
         m.step(1.0);
         assert_eq!(m.pips[1].config, config);
+    }
+
+    #[test]
+    fn a_pip_changes_places_with_the_program() {
+        let mut m = Mixer::default();
+        let config = Pip { source: 3, crop: [0.2, 0.0, 0.2, 0.0], ..Default::default() };
+        m.pips[0].set(config.clone());
+        assert!(m.swap_pip(1).is_err() && m.swap_pip(2).is_err() && m.swap_pip(3).is_err());
+        m.pips[0].put(true).unwrap();
+        m.step(1.0);
+        m.swap_pip(1).unwrap();
+        // Without touching the box nor what comes next.
+        assert_eq!((on_air(&m), m.pips[0].level), ((3, 2), 1.0));
+        assert_eq!(m.pips[0].config, Pip { source: 1, ..config.clone() });
+        // It takes what a transition does, and halfway it can go back without a jump.
+        m.step(0.25);
+        assert_eq!(m.swapping, Some(Swap { pip: 0, program: 1, source: 3, position: 0.25 }));
+        assert!(m.tbar(0.5).is_err() && m.kept().swapping.is_none());
+        m.swap_pip(1).unwrap();
+        assert_eq!(m.swapping, Some(Swap { pip: 0, program: 3, source: 1, position: 0.75 }));
+        assert_eq!((on_air(&m), &m.pips[0].config), ((1, 2), &config));
+        // AUTO waits for it.
+        m.auto();
+        m.step(0.25);
+        assert_eq!((&m.swapping, m.position), (&None, 0.0));
+        m.step(0.5);
+        assert_eq!(m.position, 0.5);
+        m.step(0.5);
+        m.cut();
+        assert_eq!(on_air(&m), (1, 2));
+        // What is asked for at once is done at once.
+        m.swap_pip(1).unwrap();
+        m.set_program(1).unwrap();
+        assert!(m.swapping.is_none());
+        m.pips[0].set(config.clone());
+        m.ms = 0;
+        m.swap_pip(1).unwrap();
+        assert!(m.swapping.is_none());
+        m.swap_pip(1).unwrap();
+        m.tbar(0.5).unwrap();
+        assert!(m.swap_pip(1).is_err());
+        m.tbar(0.0).unwrap();
+        m.pips[0].config.key.on = true;
+        assert!(m.swap_pip(1).is_err());
+        assert_eq!((on_air(&m), m.pips[0].config.source), ((1, 2), 3));
     }
 
     #[test]

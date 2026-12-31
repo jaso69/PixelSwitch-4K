@@ -6,8 +6,8 @@ Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.16.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.16.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.17.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.17.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
@@ -39,6 +39,9 @@ Dos recuadros por encima del programa, cada uno con la entrada que se quiera: el
 presentación, o los dos a medias. En la página «PiP y croma», pestaña «PiP», se elige su entrada y se colocan arrastrándolos sobre el previo, con
 tamaño, recorte, borde y fundido. «Previo» los enseña solo ahí, para prepararlos sin que salgan; con su
 botón entran en el aire y se quedan aunque cambie el programa.
+
+En «Mesa», «Invertir» cambia el PiP por el programa, con un fundido que dura lo que AUTO: el ponente pasa a
+pantalla completa y la presentación al recuadro. Otra vez, y vuelve como estaba. También se puede asignar a una tecla de los mandos.
 
 El sonido de esa entrada, si sigue al vídeo, entra con ella. «Eliminar el PiP» lo deja vacío.
 
@@ -201,7 +204,7 @@ TCP, puerto 7410, una orden JSON por línea; el motor contesta con su estado (`"
 printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
-Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `send_aux`, `pip`, `pip_preview`, `set_pip`, `remove_pip`, `save_memory`, `load_memory`, `rename_memory`, `delete_memory`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
+Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `send_aux`, `pip`, `pip_preview`, `swap_pip`, `set_pip`, `remove_pip`, `save_memory`, `load_memory`, `rename_memory`, `delete_memory`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
 `set_input`, `set_page`, `turn_page`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux8`, `aux` (el elegido con `send_aux`), `black`.

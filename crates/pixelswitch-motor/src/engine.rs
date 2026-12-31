@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use pixelswitch_proto::{Audio, Bus, Command, Device, Event, Format, INPUTS, InputConfig, InputState, Kind, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, RemoteState, Signal, State, Stats, Title, multiview};
+use pixelswitch_proto::{Audio, Bus, Command, Device, Effect, Event, Format, INPUTS, InputConfig, InputState, Kind, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, RemoteState, Signal, State, Stats, Title, multiview};
 use pixelswitch_proto::lock::Lock;
 use tracing::{error, warn};
 
@@ -387,8 +387,12 @@ impl Engine {
         let m = &self.show.mixer;
         let pips: Vec<_> = m.pips.iter().filter(|p| p.level > 0.0).map(|p| (p.config.source, p.level)).collect();
         self.sound.air(on_air(m.program, m.preview, m.position, &pips, m.ftb_level));
-        let (from, to) = (m.program - 1, m.preview - 1);
-        self.mix.draw(&gpu, &mut enc, &self.program, (from, &self.slots[from].picture.target), (to, &self.slots[to].picture.target), m.effect, m.position, m.ftb_level);
+        let to = m.preview - 1;
+        let (old, new, effect, position) = match &m.swapping {
+            Some(s) => (s.program - 1, m.program - 1, Effect::Mix, s.seen()),
+            None => (m.program - 1, to, m.effect, m.position),
+        };
+        self.mix.draw(&gpu, &mut enc, &self.program, (old, &self.slots[old].picture.target), (new, &self.slots[new].picture.target), effect, position, m.ftb_level);
         let mut over = self.pips(false);
         over.extend(self.captions(false));
         if !over.is_empty() {
@@ -529,6 +533,7 @@ impl Engine {
         let is = |b: Bus| m.resolve(b) == Bus::Input(n);
         n == m.program
             || n == m.preview
+            || m.swapping.as_ref().is_some_and(|s| s.program == n || s.source == n)
             || m.pips.iter().any(|p| p.config.source == n && (p.seen(false) > 0.0 || p.seen(true) > 0.0))
             || self.show.outputs.values().any(|b| is(*b))
             || self.casts.iter().any(|c| is(c.bus))
@@ -549,7 +554,7 @@ impl Engine {
         // They go to black with the rest.
         let light = if ahead { 1.0 } else { 1.0 - m.ftb_level };
         let mut quads = Vec::new();
-        for p in &m.pips {
+        for (i, p) in m.pips.iter().enumerate() {
             let (seen, c) = (p.seen(ahead), &p.config);
             if seen <= 0.0 {
                 continue;
@@ -559,13 +564,22 @@ impl Engine {
             let (x0, y0) = ((x * w).round() / w, (y * h).round() / h);
             let (x1, y1) = (((x + pw) * w).round() / w, ((y + ph) * h).round() / h);
             let [l, t, r, b] = c.crop;
-            quads.push(Quad {
+            let picture = |source: usize, seen: f32| Quad {
                 rect: [x0, y0, x1 - x0, y1 - y0],
                 color: [light, light, light, seen],
-                picture: Some(&self.slots[c.source - 1].picture.target.bind),
+                picture: Some(&self.slots[source - 1].picture.target.bind),
                 part: [l, t, 1.0 - l - r, 1.0 - t - b],
                 key: Some(&c.key).filter(|k| k.on),
-            });
+            };
+            match m.swapping.as_ref().filter(|s| s.pip == i && !ahead) {
+                // One over the other, and between them as much is covered as with one.
+                Some(s) => {
+                    let new = seen * s.seen();
+                    quads.push(picture(s.source, (seen - new) / (1.0 - new).max(1e-4)));
+                    quads.push(picture(c.source, new));
+                }
+                None => quads.push(picture(c.source, seen)),
+            }
             let line = (c.border * h).round();
             // Around someone cut out it would be a frame in the air.
             if line > 0.0 && !c.key.on {
@@ -900,6 +914,7 @@ impl Engine {
             Command::SendAux { aux } => m.send_aux(aux)?,
             Command::Pip { pip, on } => m.pip(pip)?.put(on)?,
             Command::PipPreview { pip, on } => m.pip(pip)?.look(on)?,
+            Command::SwapPip { pip } => m.swap_pip(pip)?,
             Command::RemovePip { pip } => m.remove_pip(pip)?,
             Command::SetPip { pip, config } => m.pip(pip)?.set(config),
             Command::Title { title } => m.titles.put(title)?,

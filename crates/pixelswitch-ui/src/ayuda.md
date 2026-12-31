@@ -79,6 +79,13 @@ Hay dos recuadros, **PiP 1** y **PiP 2**, y cada uno lleva la entrada que se qui
 
 Mientras se ajusta se ve en el previo. Si ya está en el aire, los cambios se ven también en programa.
 
+## Invertir el PiP y el programa
+En la **Mesa**, pestaña **PiP**, **Invertir** pone a pantalla completa lo que hay en el PiP, y en el PiP lo que había en programa. Por ejemplo, para dar el primer plano al orador cuando deja de pasar el PDF. Otra vez, y vuelve como estaba.
+
+Las dos imágenes se funden a la vez, y tardan lo mismo que **AUTO**: el tiempo se elige en la **Mesa**, junto a las transiciones. Con 0 s, el cambio es de golpe. Si lo pulsas otra vez a medias, da la vuelta desde donde está.
+
+El recuadro conserva su sitio, su tamaño y su recorte. El PiP tiene que estar en el aire y sin croma, y no puede haber una transición a medias.
+
 ## Quitar o eliminar un PiP
 - **Quitarlo del aire:** el mismo botón que lo puso. Sigue preparado para otra vez.
 - **Eliminar el PiP:** abajo del todo de sus controles. Lo deja vacío, sin entrada ni ajustes. Si está en el aire, se va con su fundido.
