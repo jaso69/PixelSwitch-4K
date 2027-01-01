@@ -3,6 +3,18 @@
 Mesa de mezclas de vídeo por software, al estilo de las Roland, para un PC con Linux
 (Wayland), varias salidas HDMI/DisplayPort y capturadoras de cualquier marca.
 
+## English
+
+PixelSwitch 4K is a live video switcher for Linux (Wayland): eight inputs, program and preview, two PiPs with chroma
+key, titles, eight aux buses and audio that follows video. It takes capture devices, network cameras, NDI, videos, images
+and PDFs, records in MP4 and streams over RTMP or SRT. Free and open source, GPL-3.0.
+
+- **Download:** `.deb` for Ubuntu and `.rpm` for Fedora, in [Releases](https://github.com/jaso69/PixelSwitch-4K/releases/latest).
+- **More information and screenshots:** [studioav-os.com/en/pixelswitch](https://studioav-os.com/en/pixelswitch/)
+- **Language:** the interface, the manual and the rest of this README are in Spanish only for now.
+
+Part of [StudioAV-OS](https://studioav-os.com/en/), a Linux distribution for auditoriums and control rooms. Issues in English are welcome.
+
 ## Instalar
 
 ```sh
