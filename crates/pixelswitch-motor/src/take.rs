@@ -15,6 +15,8 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Format, TakeState};
 use tracing::{info, warn};
 
@@ -56,7 +58,7 @@ impl Take {
                 let begun = Instant::now();
                 // Whatever goes wrong is told: a recording must not stop in silence.
                 let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shoot(&to, format, &reel, &tap, &s, &st)));
-                let end = end.unwrap_or_else(|_| Err(anyhow::anyhow!("fallo interno (está en el registro)")));
+                let end = end.unwrap_or_else(|_| Err(anyhow::anyhow!(tr("fallo interno (está en el registro)", "internal failure (it is in the log)"))));
                 let mut state = lock(&st);
                 state.live = false;
                 let Err(e) = end else { break };
@@ -120,7 +122,7 @@ struct Full;
 
 impl std::fmt::Display for Full {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("el disco está lleno: la grabación se ha cerrado")
+        f.write_str(tr("el disco está lleno: la grabación se ha cerrado", "the disk is full: the recording has been closed"))
     }
 }
 
@@ -138,9 +140,9 @@ pub fn room(dir: &Path) -> Option<u64> {
 pub fn writable(dir: &Path) -> Result<(), String> {
     let there = dir.ancestors().find(|d| d.exists()).unwrap_or(dir);
     if !there.is_dir() {
-        return Err(format!("{} no es una carpeta", there.display()));
+        return Err(t!("{} no es una carpeta", "{} is not a folder", there.display()));
     }
-    rustix::fs::access(there, rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK).map_err(|_| format!("no se puede escribir en {}: elige otra carpeta", there.display()))
+    rustix::fs::access(there, rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK).map_err(|_| t!("no se puede escribir en {}: elige otra carpeta", "cannot write to {}: choose another folder", there.display()))
 }
 
 /// Where recordings go if nothing else is said.
@@ -242,17 +244,17 @@ fn choose(format: Format) -> anyhow::Result<Choice> {
             }
         }
     }
-    anyhow::bail!("no hay ningún codificador H.264 que funcione (instala gstreamer1.0-plugins-ugly, o en Fedora los códecs de RPM Fusion)")
+    anyhow::bail!(tr("no hay ningún codificador H.264 que funcione (instala gstreamer1.0-plugins-ugly, o en Fedora los códecs de RPM Fusion)", "there is no working H.264 encoder (install gstreamer1.0-plugins-ugly, or the RPM Fusion codecs on Fedora)"))
 }
 
 fn make(name: &str) -> anyhow::Result<gst::Element> {
-    gst::ElementFactory::make(name).build().with_context(|| format!("falta el elemento «{name}» de GStreamer"))
+    gst::ElementFactory::make(name).build().with_context(|| t!("falta el elemento «{name}» de GStreamer", "the GStreamer element “{name}” is missing"))
 }
 
 fn file_name(dir: &Path) -> anyhow::Result<PathBuf> {
     let now = gst::glib::DateTime::now_local()?.format("%Y-%m-%d %H-%M-%S")?;
     let names = std::iter::once(format!("PixelSwitch {now}.mp4")).chain((2..).map(|n| format!("PixelSwitch {now} ({n}).mp4")));
-    names.map(|n| dir.join(n)).find(|p| !p.exists()).context("sin nombre libre")
+    names.map(|n| dir.join(n)).find(|p| !p.exists()).context(tr("sin nombre libre", "no free name"))
 }
 
 /// Until it is asked to stop (Ok) or something fails.
@@ -260,7 +262,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
     let pipeline = Running(gst::Pipeline::new());
     let (mux, sink, kbps, file) = match to {
         Where::File(dir, mbps) => {
-            std::fs::create_dir_all(dir).with_context(|| format!("no se puede crear {}", dir.display()))?;
+            std::fs::create_dir_all(dir).with_context(|| t!("no se puede crear {}", "cannot create {}", dir.display()))?;
             if room(dir).is_some_and(|r| r < ROOM_MB) {
                 return Err(Full.into());
             }
@@ -272,7 +274,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
             mux.set_property("reserved-max-duration", gst::ClockTime::from_seconds(RESERVED_S));
             mux.set_property("reserved-moov-update-period", gst::ClockTime::from_seconds(5));
             let sink = make("filesink")?;
-            sink.set_property("location", path.to_str().context("carpeta no válida")?);
+            sink.set_property("location", path.to_str().context(tr("carpeta no válida", "invalid folder"))?);
             // To the file as it comes: kept in memory, it would go with the power.
             sink.set_property_from_str("buffer-mode", "unbuffered");
             (mux, sink, if *mbps == 0 { enough(format) } else { mbps * 1000 }, Some(path))
@@ -285,7 +287,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
             (mux, sink, *kbps, None)
         }
         Where::Net(url, _, kbps) => {
-            anyhow::ensure!(url.starts_with("rtmp://") || url.starts_with("rtmps://"), "la dirección tiene que empezar por rtmp://, rtmps:// o srt://");
+            anyhow::ensure!(url.starts_with("rtmp://") || url.starts_with("rtmps://"), tr("la dirección tiene que empezar por rtmp://, rtmps:// o srt://", "the address has to start with rtmp://, rtmps:// or srt://"));
             let mux = make("flvmux")?;
             mux.set_property("streamable", true);
             let sink = make("rtmp2sink")?;
@@ -310,7 +312,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
     let video_queue = make("queue")?;
     let audio = gst_app::AppSrc::builder().caps(&sound::caps()).format(gst::Format::Time).max_buffers(2000).build();
     let convert = make("audioconvert")?;
-    let aac = ["avenc_aac", "fdkaacenc", "voaacenc"].iter().find_map(|n| gst::ElementFactory::make(n).build().ok()).context("no hay codificador de sonido AAC")?;
+    let aac = ["avenc_aac", "fdkaacenc", "voaacenc"].iter().find_map(|n| gst::ElementFactory::make(n).build().ok()).context(tr("no hay codificador de sonido AAC", "there is no AAC audio encoder"))?;
     set(&aac, "bitrate", "192000");
     let aac_parse = make("aacparse")?;
     let audio_queue = make("queue")?;
@@ -336,7 +338,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
         *c = (c.0 + 1, c.1 + size as u64);
         gst::PadProbeReturn::Ok
     });
-    pipeline.0.set_state(gst::State::Playing).context("no arranca")?;
+    pipeline.0.set_state(gst::State::Playing).context(tr("no arranca", "it does not start"))?;
     let bus = pipeline.0.bus().context("sin bus")?;
     let failed = || -> anyhow::Result<()> {
         if let Some(m) = bus.pop_filtered(&[gst::MessageType::Error])
@@ -426,7 +428,7 @@ fn shoot(to: &Where, format: Format, reel: &Reel, tap: &Tap, stop: &AtomicBool, 
     if let Some(f) = &file {
         info!("grabación terminada: {}", f.display());
         if end.is_ok() && !closed.is_some_and(|m| m.type_() == gst::MessageType::Eos) {
-            anyhow::bail!("la grabación no se ha cerrado bien, aunque se puede ver");
+            anyhow::bail!(tr("la grabación no se ha cerrado bien, aunque se puede ver", "the recording was not closed properly, although it can be played"));
         }
     }
     end

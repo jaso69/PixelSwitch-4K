@@ -1,5 +1,6 @@
 //! Stream Deck of any size: one thread for each, which reads its keys and draws them.
 
+use pixelswitch_proto::t;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -163,7 +164,7 @@ pub fn start(tx: Sender<In>) {
     std::thread::spawn(move || {
         let mut api = match new_hidapi() {
             Ok(a) => a,
-            Err(e) => return drop(tx.send(In::Trouble(format!("sin Stream Deck: {e}")))),
+            Err(e) => return drop(tx.send(In::Trouble(t!("sin Stream Deck: {e}", "no Stream Deck: {e}")))),
         };
         let mut open: Vec<(String, std::thread::JoinHandle<()>)> = Vec::new();
         let mut refused = false;
@@ -189,7 +190,7 @@ pub fn start(tx: Sender<In>) {
                         open.push((serial, attend(info, Box::new(Real { deck, keys: Vec::new(), dials: Vec::new() }), tx.clone())));
                     }
                     Err(e) => {
-                        if !std::mem::replace(&mut refused, true) && tx.send(In::Trouble(format!("hay un Stream Deck, pero no se puede abrir (desenchúfalo y vuelve a enchufarlo; si sigue igual, puede que lo tenga otro programa): {e}"))).is_err() {
+                        if !std::mem::replace(&mut refused, true) && tx.send(In::Trouble(t!("hay un Stream Deck, pero no se puede abrir (desenchúfalo y vuelve a enchufarlo; si sigue igual, puede que lo tenga otro programa): {e}", "there is a Stream Deck, but it cannot be opened (unplug it and plug it in again; if that does not help, another program may be using it): {e}"))).is_err() {
                             return;
                         }
                     }

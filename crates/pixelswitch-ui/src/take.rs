@@ -1,6 +1,8 @@
 //! The page for recording and broadcasting the program.
 
 use eframe::egui::{self, Align2, Color32, ComboBox, FontId, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, Role};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Command, RecordConfig, State, TakeState};
 
 use crate::files::{self, Purpose};
@@ -16,7 +18,9 @@ pub struct Draft {
     kbps: u32,
 }
 
-const RATES: [(u32, &str); 6] = [(0, "Automática"), (8, "8 Mb/s"), (15, "15 Mb/s"), (25, "25 Mb/s"), (50, "50 Mb/s"), (100, "100 Mb/s")];
+fn rates() -> [(u32, &'static str); 6] {
+    [(0, tr("Automática", "Automatic")), (8, "8 Mb/s"), (15, "15 Mb/s"), (25, "25 Mb/s"), (50, "50 Mb/s"), (100, "100 Mb/s")]
+}
 const SERVERS: [(&str, &str); 3] = [("YouTube", "rtmps://a.rtmps.youtube.com/live2"), ("Twitch", "rtmps://live.twitch.tv/app"), ("Facebook", "rtmps://live-api-s.facebook.com:443/rtmp")];
 
 pub fn clock(seconds: u64) -> String {
@@ -31,12 +35,12 @@ fn size(bytes: u64) -> String {
 /// Colour and words for how it goes.
 fn status(t: &TakeState, live: &str) -> (Color32, String) {
     match (t.on, &t.trouble) {
-        _ if t.finishing => (theme::WARN, "cerrando…".into()),
-        (true, Some(why)) => (theme::ERROR, format!("reintentando: {why}")),
+        _ if t.finishing => (theme::WARN, tr("cerrando…", "closing…").into()),
+        (true, Some(why)) => (theme::ERROR, t!("reintentando: {why}", "retrying: {why}")),
         (true, None) if t.live => (theme::ERROR, format!("{live} {}", clock(t.seconds))),
-        (true, None) => (theme::WARN, "conectando…".into()),
+        (true, None) => (theme::WARN, tr("conectando…", "connecting…").into()),
         (false, Some(why)) => (theme::ERROR, why.clone()),
-        (false, None) => (theme::MUTED, "parada".into()),
+        (false, None) => (theme::MUTED, tr("parada", "stopped").into()),
     }
 }
 
@@ -46,7 +50,7 @@ pub const LIGHT: f32 = 104.0;
 /// In the header, while there is something going on. True: it was clicked.
 pub fn lights(ui: &mut Ui, s: &State, height: f32) -> bool {
     let mut clicked = false;
-    for (t, name) in [(&s.stream, "EN DIRECTO"), (&s.record, "REC")] {
+    for (t, name) in [(&s.stream, tr("EN DIRECTO", "LIVE")), (&s.record, "REC")] {
         if !t.on {
             continue;
         }
@@ -54,11 +58,11 @@ pub fn lights(ui: &mut Ui, s: &State, height: f32) -> bool {
         let below = if ok {
             clock(t.seconds)
         } else if t.finishing {
-            "cerrando…".into()
+            tr("cerrando…", "closing…").into()
         } else if t.trouble.is_some() {
-            "reintentando…".into()
+            tr("reintentando…", "retrying…").into()
         } else {
-            "conectando…".into()
+            tr("conectando…", "connecting…").into()
         };
         let (rect, response) = ui.allocate_exact_size(Vec2::new(LIGHT, height), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name} {below}")));
@@ -69,7 +73,7 @@ pub fn lights(ui: &mut Ui, s: &State, height: f32) -> bool {
         for (y, text, size) in [(-7.0, name, 11.0), (7.0, below.as_str(), if ok { 15.0 } else { 12.0 })] {
             painter.text(rect.left_center() + Vec2::new(26.0, y), Align2::LEFT_CENTER, text, FontId::proportional(size), Color32::WHITE);
         }
-        clicked |= response.on_hover_text(status(t, "en marcha").1).clicked();
+        clicked |= response.on_hover_text(status(t, tr("en marcha", "running")).1).clicked();
     }
     clicked
 }
@@ -79,7 +83,7 @@ fn details(ui: &mut Ui, t: &TakeState) {
         ui.colored_label(theme::MUTED, size(t.bytes));
     }
     if t.dropped > 0 {
-        ui.colored_label(theme::WARN, format!("{} fotogramas fuera", t.dropped)).on_hover_text("El codificador, el disco o la red no han dado abasto");
+        ui.colored_label(theme::WARN, t!("{} fotogramas fuera", "{} frames dropped", t.dropped)).on_hover_text(tr("El codificador, el disco o la red no han dado abasto", "The encoder, the disk or the network could not keep up"));
     }
 }
 
@@ -91,40 +95,40 @@ pub fn page(app: &mut App, ui: &mut Ui) {
 
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.heading("Grabación");
-        ui.label(RichText::new("El programa con su sonido, en MP4. Si se va la luz, lo grabado hasta entonces se puede ver.").small().color(theme::MUTED));
+        ui.heading(tr("Grabación", "Recording"));
+        ui.label(RichText::new(tr("El programa con su sonido, en MP4. Si se va la luz, lo grabado hasta entonces se puede ver.", "The program with its sound, in MP4. If the power goes out, what was recorded until then can be played.")).small().color(theme::MUTED));
         ui.horizontal(|ui| {
             let on = s.record.on;
-            if key(ui, Vec2::new(150.0, 48.0), if on { "PARAR" } else { "GRABAR" }, "", on.then_some(theme::RED)).clicked() && !s.record.finishing {
+            if key(ui, Vec2::new(150.0, 48.0), if on { tr("PARAR", "STOP") } else { tr("GRABAR", "RECORD") }, "", on.then_some(theme::RED)).clicked() && !s.record.finishing {
                 app.send(Command::Record { on: !on });
             }
-            let (color, text) = status(&s.record, "grabando");
+            let (color, text) = status(&s.record, tr("grabando", "recording"));
             ui.label(RichText::new(text).size(17.0).color(color));
             details(ui, &s.record);
         });
         if let Some(f) = &s.record.file {
             ui.horizontal(|ui| {
-                ui.colored_label(theme::MUTED, if s.record.on { "En" } else { "Última:" });
+                ui.colored_label(theme::MUTED, if s.record.on { tr("En", "In") } else { tr("Última:", "Last:") });
                 ui.add(egui::Label::new(f).truncate()).on_hover_text(f);
             });
         }
         ui.horizontal(|ui| {
-            ui.label("Carpeta");
-            if ui.button("Elegir carpeta…").on_hover_text(if s.record.on { "Para la próxima grabación" } else { "Dónde se guardan las grabaciones" }).clicked() {
+            ui.label(tr("Carpeta", "Folder"));
+            if ui.button(tr("Elegir carpeta…", "Choose folder…")).on_hover_text(if s.record.on { tr("Para la próxima grabación", "For the next recording") } else { tr("Dónde se guardan las grabaciones", "Where the recordings are saved") }).clicked() {
                 files::open(app, Purpose::Recordings);
             }
-            if s.record_config.dir.is_some() && ui.button("La de siempre").on_hover_text("Vídeos, en la carpeta PixelSwitch").clicked() {
+            if s.record_config.dir.is_some() && ui.button(tr("La de siempre", "The usual one")).on_hover_text(tr("Vídeos, en la carpeta PixelSwitch", "Videos, in the PixelSwitch folder")).clicked() {
                 app.send(Command::SetRecording { config: RecordConfig { dir: None, mbps: s.record_config.mbps } });
             }
             ui.add(egui::Label::new(&s.record_dir).truncate()).on_hover_text(&s.record_dir);
         });
         ui.horizontal(|ui| {
-            ui.label("Calidad");
+            ui.label(tr("Calidad", "Quality"));
             let mbps = s.record_config.mbps;
             let mut new = mbps;
-            let shown = RATES.iter().find(|r| r.0 == mbps).map_or_else(|| format!("{mbps} Mb/s"), |r| r.1.into());
+            let shown = rates().iter().find(|r| r.0 == mbps).map_or_else(|| format!("{mbps} Mb/s"), |r| r.1.into());
             ComboBox::from_id_salt("calidad").selected_text(shown).show_ui(ui, |ui| {
-                for (n, name) in RATES {
+                for (n, name) in rates() {
                     ui.selectable_value(&mut new, n, name);
                 }
             });
@@ -132,18 +136,18 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 app.send(Command::SetRecording { config: RecordConfig { mbps: new, ..s.record_config.clone() } });
             }
             let low = s.record_room < 5_000;
-            ui.colored_label(if low { theme::WARN } else { theme::MUTED }, format!("{} libres", size(s.record_room * 1_000_000)));
+            ui.colored_label(if low { theme::WARN } else { theme::MUTED }, t!("{} libres", "{} free", size(s.record_room * 1_000_000)));
         });
     });
     ui.add_space(8.0);
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.heading("Emisión en directo");
-        ui.label(RichText::new("El programa con su sonido, a YouTube, Twitch… (RTMP) o a otro equipo (SRT). Si se corta, se vuelve a conectar sola.").small().color(theme::MUTED));
+        ui.heading(tr("Emisión en directo", "Live streaming"));
+        ui.label(RichText::new(tr("El programa con su sonido, a YouTube, Twitch… (RTMP) o a otro equipo (SRT). Si se corta, se vuelve a conectar sola.", "The program with its sound, to YouTube, Twitch… (RTMP) or to another computer (SRT). If it drops, it reconnects by itself.")).small().color(theme::MUTED));
         let changed = d.server.trim() != saved.server || !d.key.trim().is_empty() || d.kbps != saved.kbps;
         ui.horizontal(|ui| {
             let on = s.stream.on;
-            let press = key(ui, Vec2::new(150.0, 48.0), if on { "PARAR" } else { "EMITIR" }, "", on.then_some(theme::RED)).clicked();
+            let press = key(ui, Vec2::new(150.0, 48.0), if on { tr("PARAR", "STOP") } else { tr("EMITIR", "STREAM") }, "", on.then_some(theme::RED)).clicked();
             if press && !s.stream.finishing {
                 if on {
                     app.asking_stop = true;
@@ -152,8 +156,8 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 }
             }
             if app.asking_stop && on {
-                ui.label("¿Cortar la emisión?");
-                if ui.add(egui::Button::new("Sí, cortar").fill(theme::RED)).clicked() {
+                ui.label(tr("¿Cortar la emisión?", "Stop streaming?"));
+                if ui.add(egui::Button::new(tr("Sí, cortar", "Yes, stop")).fill(theme::RED)).clicked() {
                     app.send(Command::Stream { on: false });
                     app.asking_stop = false;
                 }
@@ -162,14 +166,14 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                 }
             } else {
                 app.asking_stop = false;
-                let (color, text) = status(&s.stream, "en directo");
+                let (color, text) = status(&s.stream, tr("en directo", "live"));
                 ui.label(RichText::new(text).size(17.0).color(color));
                 details(ui, &s.stream);
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Servidor");
-            field(ui, &mut d.server, "rtmps://… o srt://equipo:puerto", 420.0, 1000);
+            ui.label(tr("Servidor", "Server"));
+            field(ui, &mut d.server, tr("rtmps://… o srt://equipo:puerto", "rtmps://… or srt://host:port"), 420.0, 1000);
             for (name, address) in SERVERS {
                 if ui.button(name).clicked() {
                     d.server = address.into();
@@ -177,26 +181,26 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Clave");
-            secret(ui, &mut d.key, if s.stream_key { "guardada; escribe otra para cambiarla" } else { "la que da el servicio" }, 420.0, 1000);
-            if s.stream_key && d.key.is_empty() && ui.button("Olvidar").clicked() {
+            ui.label(tr("Clave", "Key"));
+            secret(ui, &mut d.key, if s.stream_key { tr("guardada; escribe otra para cambiarla", "saved; type another to change it") } else { tr("la que da el servicio", "the one the service gives you") }, 420.0, 1000);
+            if s.stream_key && d.key.is_empty() && ui.button(tr("Olvidar", "Forget")).clicked() {
                 app.send(Command::SetStream { server: saved.server.clone(), key: Some(String::new()), kbps: saved.kbps });
             }
-            ui.label("Calidad");
+            ui.label(tr("Calidad", "Quality"));
             ui.add(egui::DragValue::new(&mut d.kbps).range(500..=50_000).speed(50).suffix(" kb/s"));
         });
         if changed {
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new("Guardar").fill(theme::BLUE)).clicked() {
+                if ui.add(egui::Button::new(tr("Guardar", "Save")).fill(theme::BLUE)).clicked() {
                     let new = d.key.trim();
                     app.send(Command::SetStream { server: d.server.trim().into(), key: (!new.is_empty()).then(|| new.into()), kbps: d.kbps });
                     d = Draft { server: d.server.trim().into(), key: String::new(), kbps: d.kbps };
                 }
-                if ui.button("Deshacer").clicked() {
+                if ui.button(tr("Deshacer", "Undo")).clicked() {
                     d = saved.clone();
                 }
                 if s.stream.on {
-                    ui.colored_label(theme::WARN, "se aplicará la próxima vez que emitas");
+                    ui.colored_label(theme::WARN, tr("se aplicará la próxima vez que emitas", "it will apply the next time you stream"));
                 }
             });
         }

@@ -5,6 +5,7 @@
 mod files;
 mod header;
 mod help;
+mod language;
 mod memory;
 mod motor;
 mod net;
@@ -21,7 +22,10 @@ mod titles;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use clap::{CommandFactory, FromArgMatches};
 use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Key, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Bus, Command, Device, Effect, INPUTS, PORT, Signal, SoundDevice, State, multiview};
 use net::{Link, Net};
 
@@ -40,18 +44,30 @@ enum Page {
 }
 
 /// The sections of the help have the same names.
-const PAGES: [(&str, Page); 10] = [
-    ("Mesa", Page::Mixer),
-    ("PiP y croma", Page::Pip),
-    ("Rótulos", Page::Titles),
-    ("Presets", Page::Memories),
-    ("Entradas", Page::Inputs),
-    ("Sonido", Page::Sound),
-    ("Salidas y formato", Page::Outputs),
-    ("Mandos", Page::Surface),
-    ("Grabar y emitir", Page::Take),
-    ("Ayuda", Page::Help),
-];
+const PAGES: [Page; 10] = [Page::Mixer, Page::Pip, Page::Titles, Page::Memories, Page::Inputs, Page::Sound, Page::Outputs, Page::Surface, Page::Take, Page::Help];
+
+impl Page {
+    /// In Spanish and in English.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Page::Mixer => ("Mesa", "Mixer"),
+            Page::Pip => ("PiP y croma", "PiP and chroma"),
+            Page::Titles => ("Rótulos", "Titles"),
+            Page::Memories => ("Presets", "Presets"),
+            Page::Inputs => ("Entradas", "Inputs"),
+            Page::Sound => ("Sonido", "Sound"),
+            Page::Outputs => ("Salidas y formato", "Outputs"),
+            Page::Surface => ("Mandos", "Controllers"),
+            Page::Take => ("Grabar y emitir", "Record and stream"),
+            Page::Help => ("Ayuda", "Help"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        let (es, en) = self.names();
+        tr(es, en)
+    }
+}
 
 pub struct App {
     link: Link,
@@ -109,7 +125,7 @@ pub struct App {
 #[command(name = "pixelswitch", version)]
 struct Cli {
     /// Maneja la mesa de otro equipo (EQUIPO o EQUIPO:PUERTO), sin arrancar ninguna aquí
-    #[arg(long, value_name = "EQUIPO")]
+    #[arg(long, alias = "connect", value_name = "EQUIPO")]
     conectar: Option<String>,
     #[command(subcommand)]
     only: Option<Only>,
@@ -118,20 +134,25 @@ struct Cli {
 #[derive(clap::Subcommand)]
 enum Only {
     /// Solo el motor, sin interfaz: para equipos dedicados
+    #[command(visible_alias = "engine")]
     Motor(pixelswitch_motor::Args),
     /// Abre o cierra el control desde otros equipos (la mesa tiene que estar en marcha)
+    #[command(visible_alias = "network")]
     Red {
         #[command(subcommand)]
         what: remote::Red,
     },
     /// Solo los mandos (Stream Deck y MIDI) para la mesa de este equipo, sin interfaz
+    #[command(visible_alias = "controllers")]
     Mandos,
     /// Apaga la mesa de este equipo, aunque la interfaz esté cerrada
+    #[command(visible_alias = "off")]
     Apagar,
 }
 
 fn main() -> anyhow::Result<()> {
-    let cli = <Cli as clap::Parser>::parse();
+    pixelswitch_proto::idioma::set_english(language::load());
+    let cli = Cli::from_arg_matches(&language::command(Cli::command()).get_matches())?;
     match cli.only {
         Some(Only::Motor(args)) => pixelswitch_motor::run(args),
         Some(Only::Red { what }) => return remote::run(what),
@@ -193,7 +214,7 @@ fn main() -> anyhow::Result<()> {
             }))
         }),
     )
-    .map_err(|e| anyhow::anyhow!("no se puede abrir la ventana: {e}"))
+    .map_err(|e| anyhow::anyhow!(t!("no se puede abrir la ventana: {e}", "cannot open the window: {e}")))
 }
 
 /// A lit key, as on a mixer's panel.
@@ -233,7 +254,7 @@ impl Drawer {
     fn name(self) -> &'static str {
         match self {
             Drawer::Pip => "PiP",
-            Drawer::Titles => "Rótulos y logo",
+            Drawer::Titles => tr("Rótulos y logo", "Titles and logo"),
             Drawer::Scenes => "Presets",
             Drawer::Aux => "AUX",
             Drawer::Pdf => "PDF",
@@ -264,8 +285,8 @@ fn tab(ui: &mut Ui, name: &str, open: bool, light: Option<Color32>) -> Response 
         painter.circle(at, 5.0, color.gamma_multiply(1.3), Stroke::new(1.0, Color32::WHITE));
     }
     response.on_hover_text(match light {
-        Some(theme::RED) => "Hay algo en el aire",
-        Some(_) => "Hay algo en el previo",
+        Some(theme::RED) => tr("Hay algo en el aire", "Something is on air"),
+        Some(_) => tr("Hay algo en el previo", "Something is in the preview"),
         None => name,
     })
 }
@@ -274,12 +295,12 @@ fn tab(ui: &mut Ui, name: &str, open: bool, light: Option<Color32>) -> Response 
 fn sent_by(s: &State) -> String {
     let mut by: Vec<String> = s.outputs.iter().filter(|o| o.bus == Some(Bus::Sent)).map(|o| {
         let name = o.name.as_ref().unwrap_or(&o.monitor);
-        if o.connected { name.clone() } else { format!("{name} (desconectado)") }
+        if o.connected { name.clone() } else { t!("{name} (desconectado)", "{name} (disconnected)") }
     }).collect();
     if s.ndi_outputs.contains(&Bus::Sent) {
         by.push("NDI".into());
     }
-    if by.is_empty() { "No sale por ninguna parte: se elige en «Salidas y formato», con «AUX (botones)»".into() } else { format!("Sale por {}", by.join(", ")) }
+    if by.is_empty() { tr("No sale por ninguna parte: se elige en «Salidas y formato», con «AUX (botones)»", "It does not go out anywhere: choose it in “Outputs”, with “AUX (buttons)”").into() } else { t!("Sale por {}", "Goes out via {}", by.join(", ")) }
 }
 
 impl App {
@@ -345,7 +366,7 @@ impl App {
             if self.page != Page::Help {
                 self.before = self.page;
                 // With the mixer not going, what to do about it.
-                let name = if self.state.is_none() { "Si algo falla" } else { PAGES.iter().find(|p| p.1 == self.page).map_or("", |p| p.0) };
+                let name = if self.state.is_none() { tr("Si algo falla", "If something goes wrong") } else { self.page.name() };
                 self.help.open(name);
             }
             self.page = page;
@@ -366,12 +387,12 @@ impl App {
     fn waiting(&self) -> String {
         match &self.motor {
             Some(m) => match m.trouble() {
-                Some(why) => format!("El motor no arranca:\n\n{why}\n\nRegistro: {}", motor::log_path().display()),
-                None => "Arrancando…".into(),
+                Some(why) => t!("El motor no arranca:\n\n{why}\n\nRegistro: {}", "The engine does not start:\n\n{why}\n\nLog: {}", motor::log_path().display()),
+                None => tr("Arrancando…", "Starting…").into(),
             },
             None => match &self.denied {
-                Some(why) => format!("La mesa de {} no deja entrar:\n\n{why}", self.addr),
-                None => format!("Esperando a la mesa de {}…", self.addr),
+                Some(why) => t!("La mesa de {} no deja entrar:\n\n{why}", "The mixer at {} does not let you in:\n\n{why}", self.addr),
+                None => t!("Esperando a la mesa de {}…", "Waiting for the mixer at {}…", self.addr),
             },
         }
     }
@@ -395,21 +416,21 @@ impl App {
         }
         egui::Modal::new(egui::Id::unique("cerrar")).show(ctx, |ui| {
             ui.set_width(400.0);
-            ui.heading("¿Qué hago con la mesa?");
-            ui.label("Si la dejas en marcha, las salidas siguen en el aire y al abrir PixelSwitch 4K vuelves a manejarla. Para cerrar una salida desde su monitor: Alt+F4.");
+            ui.heading(tr("¿Qué hago con la mesa?", "What should be done with the mixer?"));
+            ui.label(tr("Si la dejas en marcha, las salidas siguen en el aire y al abrir PixelSwitch 4K vuelves a manejarla. Para cerrar una salida desde su monitor: Alt+F4.", "If you leave it running, the outputs stay on air and you control it again when you open PixelSwitch 4K. To close an output from its monitor: Alt+F4."));
             let busy = self.state.as_ref().map(|s| (s.record.on, s.stream.on));
             if let Some((record, stream)) = busy && (record || stream) {
                 let what = match (record, stream) {
-                    (true, true) => "Se está grabando y emitiendo: apagar cierra la grabación y corta la emisión.",
-                    (true, false) => "Se está grabando: apagar cierra la grabación.",
-                    _ => "Se está emitiendo: apagar corta la emisión.",
+                    (true, true) => tr("Se está grabando y emitiendo: apagar cierra la grabación y corta la emisión.", "It is recording and streaming: turning it off closes the recording and stops the stream."),
+                    (true, false) => tr("Se está grabando: apagar cierra la grabación.", "It is recording: turning it off closes the recording."),
+                    _ => tr("Se está emitiendo: apagar corta la emisión.", "It is streaming: turning it off stops the stream."),
                 };
                 ui.colored_label(theme::WARN, what);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let leave = ui.button("Dejarla en marcha").clicked();
-                let off = ui.add(egui::Button::new("Apagar todo").fill(theme::RED)).clicked();
+                let leave = ui.button(tr("Dejarla en marcha", "Leave it running")).clicked();
+                let off = ui.add(egui::Button::new(tr("Apagar todo", "Turn everything off")).fill(theme::RED)).clicked();
                 if off {
                     self.send(Command::Quit);
                 }
@@ -417,7 +438,7 @@ impl App {
                     // `closing` stays: the close that comes now is not asked about.
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                if ui.button("Cancelar").clicked() {
+                if ui.button(tr("Cancelar", "Cancel")).clicked() {
                     self.closing = false;
                 }
             });
@@ -483,7 +504,7 @@ impl App {
                             let n = i + 1;
                             // Both are on air in the middle of a transition.
                             let lit = if n == on { Some(if s.position > 0.0 { theme::RED } else { color }) } else { None };
-                            let name = if input.signal == Signal::Lost { "SIN SEÑAL" } else { &input.config.name };
+                            let name = if input.signal == Signal::Lost { tr("SIN SEÑAL", "NO SIGNAL") } else { &input.config.name };
                             if key(ui, Vec2::new(width, 58.0), &n.to_string(), if name.is_empty() { "—" } else { name }, lit).clicked() {
                                 self.send(if color == theme::RED { Command::Program { input: n } } else { Command::Preview { input: n } });
                             }
@@ -506,7 +527,7 @@ impl App {
             for (i, bus) in s.aux.iter().enumerate() {
                 let n = i + 1;
                 let lost = matches!(bus, Bus::Input(k) if s.inputs.get(k - 1).is_some_and(|i| i.signal == Signal::Lost));
-                let name = if lost { "SIN SEÑAL".into() } else { setup::bus_name(*bus, s) };
+                let name = if lost { tr("SIN SEÑAL", "NO SIGNAL").into() } else { setup::bus_name(*bus, s) };
                 if key(ui, Vec2::new(width, 58.0), &format!("AUX {n}"), &name, (s.sent == n).then_some(theme::RED)).clicked() {
                     self.send(Command::SendAux { aux: n });
                 }
@@ -583,7 +604,7 @@ impl App {
                 }
             }
             let mut seconds = s.ms as f32 / 1000.0;
-            if ui.add_sized([112.0, 28.0], egui::DragValue::new(&mut seconds).speed(0.02).range(0.0..=10.0).fixed_decimals(1).suffix(" s")).on_hover_text("Duración de AUTO").changed() {
+            if ui.add_sized([112.0, 28.0], egui::DragValue::new(&mut seconds).speed(0.02).range(0.0..=10.0).fixed_decimals(1).suffix(" s")).on_hover_text(tr("Duración de AUTO", "Length of AUTO")).changed() {
                 self.send(Command::Transition { effect: s.effect, ms: (seconds * 1000.0).round() as u32 });
             }
         });
@@ -596,7 +617,7 @@ impl App {
             }
         });
         let lit = (s.ftb || s.ftb_level > 0.0).then_some(theme::RED);
-        if key(ui, Vec2::new(230.0, 38.0), if s.ftb { "A NEGRO (pulsa para volver)" } else { "FUNDIDO A NEGRO" }, "", lit).clicked() {
+        if key(ui, Vec2::new(230.0, 38.0), if s.ftb { tr("A NEGRO (pulsa para volver)", "BLACK (press to return)") } else { tr("FUNDIDO A NEGRO", "FADE TO BLACK") }, "", lit).clicked() {
             self.send(Command::Ftb);
         }
     }
@@ -656,8 +677,8 @@ impl eframe::App for App {
             if self.state.is_none() && self.motor.as_ref().is_some_and(|m| m.off()) {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.4);
-                    ui.label(RichText::new("La mesa está apagada").size(20.0).color(theme::WARN));
-                    if key(ui, Vec2::new(180.0, 48.0), "ENCENDER", "", Some(theme::BLUE)).clicked() {
+                    ui.label(RichText::new(tr("La mesa está apagada", "The mixer is off")).size(20.0).color(theme::WARN));
+                    if key(ui, Vec2::new(180.0, 48.0), tr("ENCENDER", "TURN ON"), "", Some(theme::BLUE)).clicked() {
                         self.motor = Some(motor::Motor::start());
                     }
                 });

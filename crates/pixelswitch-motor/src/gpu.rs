@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use anyhow::Context;
 use gstreamer_video as gst_video;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Effect, Key};
 use tracing::{error, info};
 use wgpu::util::DeviceExt;
@@ -109,7 +110,7 @@ impl Gpu {
             Some(w) => pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
                 .into_iter()
                 .find(|a| a.get_info().name.to_lowercase().contains(&w.to_lowercase()))
-                .with_context(|| format!("no hay ninguna GPU «{w}»"))?,
+                .with_context(|| t!("no hay ninguna GPU «{w}»", "there is no GPU “{w}”"))?,
         };
         let i = adapter.get_info();
         info!("GPU: {} ({:?}, {:?}, {} {})", i.name, i.device_type, i.backend, i.driver, i.driver_info);

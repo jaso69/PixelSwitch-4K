@@ -2,8 +2,10 @@
 //! per line over TCP, both ways. Inputs and auxiliaries are numbered from 1, as on the
 //! buttons, so that a room controller can be programmed by reading the panel.
 
+pub mod idioma;
 pub mod lock;
 
+use crate::idioma::tr;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
@@ -76,7 +78,7 @@ impl FromStr for Bus {
                 _ => None,
             },
         };
-        bus.ok_or_else(|| format!("no existe la señal «{s}»"))
+        bus.ok_or_else(|| t!("no existe la señal «{s}»", "there is no signal “{s}”"))
     }
 }
 
@@ -126,7 +128,7 @@ impl Format {
 impl fmt::Display for Format {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let rate = (self.rate() * 100.0).round() / 100.0;
-        write!(f, "{}×{} a {rate} fps", self.width, self.height)
+        write!(f, "{}×{} {} {rate} fps", self.width, self.height, tr("a", "at"))
     }
 }
 
@@ -196,11 +198,11 @@ impl Effect {
 
     pub fn label(self) -> &'static str {
         match self {
-            Effect::Mix => "Mezcla",
-            Effect::WipeRight => "Cortinilla horiz.",
-            Effect::WipeDown => "Cortinilla vert.",
-            Effect::Circle => "Círculo",
-            Effect::Dip => "Por negro",
+            Effect::Mix => tr("Mezcla", "Mix"),
+            Effect::WipeRight => tr("Cortinilla horiz.", "Horiz. wipe"),
+            Effect::WipeDown => tr("Cortinilla vert.", "Vert. wipe"),
+            Effect::Circle => tr("Círculo", "Circle"),
+            Effect::Dip => tr("Por negro", "Dip to black"),
         }
     }
 }
@@ -767,6 +769,8 @@ pub enum Command {
     /// Opens the control to the network, or closes it. Only from the engine's own computer.
     /// `password`: a new one; None: the one there was.
     SetRemote { open: bool, #[serde(default)] password: Option<String> },
+    /// Of its messages and of the multiview. Only from its own computer.
+    Language { english: bool },
     /// Turns the engine off. Only from its own computer.
     Quit,
 }

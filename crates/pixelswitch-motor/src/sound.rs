@@ -12,6 +12,7 @@ use anyhow::Context;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
+use pixelswitch_proto::idioma::tr;
 use pixelswitch_proto::{Audio, AudioMode, CHANNELS, INPUTS, SILENCE_DB, SoundDevice};
 use tracing::{info, warn};
 
@@ -342,7 +343,7 @@ fn check(messages: &gst::Bus) -> anyhow::Result<()> {
         None => Ok(()),
         Some(m) => match m.view() {
             gst::MessageView::Error(e) => anyhow::bail!("{}", e.error()),
-            _ => anyhow::bail!("ha terminado"),
+            _ => anyhow::bail!(tr("ha terminado", "it has ended")),
         },
     }
 }
@@ -353,7 +354,7 @@ fn capture(device: &str, feed: &Arc<Feed>, stop: &AtomicBool) -> anyhow::Result<
     let src = gst::ElementFactory::make("pulsesrc").property("device", device).property("client-name", "PixelSwitch 4K").property("stream-properties", stay()).property("latency-time", 10_000i64).property("buffer-time", 100_000i64).build()?;
     pipeline.0.add(&src)?;
     src.link(&receiver(pipeline.0.upcast_ref(), feed, Pace::Arrival)?)?;
-    pipeline.0.set_state(gst::State::Playing).context("no se puede abrir")?;
+    pipeline.0.set_state(gst::State::Playing).context(tr("no se puede abrir", "cannot be opened"))?;
     info!("sonido: entra {device}");
     let messages = pipeline.0.bus().context("sin bus")?;
     while !stop.load(Ordering::Relaxed) {
@@ -403,7 +404,7 @@ fn play(device: &str, tap: &Tap, stop: &AtomicBool) -> anyhow::Result<()> {
     let all = [src.upcast_ref(), &convert, &resample, &sink];
     pipeline.0.add_many(all)?;
     gst::Element::link_many(all)?;
-    pipeline.0.set_state(gst::State::Playing).context("no se puede abrir")?;
+    pipeline.0.set_state(gst::State::Playing).context(tr("no se puede abrir", "cannot be opened"))?;
     info!("sonido: sale por {device}");
     let messages = pipeline.0.bus().context("sin bus")?;
     let blocks = tap.open();

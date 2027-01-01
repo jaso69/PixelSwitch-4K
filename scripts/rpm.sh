@@ -37,7 +37,8 @@ cat > "$top/pixelswitch.spec" <<EOF
 Name:           pixelswitch
 Version:        $version
 Release:        1%{?dist}
-Summary:        Mesa de mezclas de vídeo por software
+Summary:        Software video switcher
+Summary(es):    Mesa de mezclas de vídeo por software
 License:        GPL-3.0-or-later
 URL:            https://github.com/jaso69/PixelSwitch-4K
 Requires:       libglvnd-egl libwayland-client libwayland-egl libwayland-cursor libxkbcommon
@@ -48,6 +49,10 @@ Recommends:     gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly
 Recommends:     avahi avahi-libs
 
 %description
+PixelSwitch 4K mixes capture cards, network streams, videos and images, and
+shows the program, auxiliaries or a multiview on each monitor.
+
+%description -l es
 PixelSwitch 4K mezcla capturadoras, señales de red, vídeos e imágenes, y saca
 el programa, los auxiliares o el multiview por cada monitor. Se maneja con su
 interfaz, en el mismo equipo o en otro, y desde otros sistemas por la red.

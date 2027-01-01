@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
 # dist/pixelswitch_VERSIÓN_amd64.deb. Sirve para la versión de Ubuntu en la que se compila
 # y las siguientes: para otra más antigua hay que compilarlo en ella.
+# Fuera de Ubuntu se compila en un contenedor de la 26.04, con docker o podman.
 #
 #   scripts/deb.sh
 #   sudo apt install ./dist/pixelswitch_VERSIÓN_amd64.deb
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [ "${1:-}" != --dentro ] && ! grep -q '^ID=ubuntu' /etc/os-release; then
+    motor=$(command -v podman || command -v docker) || { echo "Hace falta docker o podman" >&2; exit 1; }
+    "$motor" build -q --network host -t pixelswitch-ubuntu26.04 - < empaquetado/ubuntu.Dockerfile >/dev/null
+    # Con el usuario de fuera, para que lo que se crea sea suyo.
+    quien=(--user "$(id -u):$(id -g)")
+    [[ $motor == *podman ]] && quien=(--userns keep-id)
+    mkdir -p target/ubuntu2604
+    exec "$motor" run --rm --network host "${quien[@]}" --security-opt label=disable -v "$PWD:/src" -w /src \
+        -e HOME=/tmp -e CARGO_HOME=/src/target/ubuntu2604/cargo -e CARGO_TARGET_DIR=/src/target/ubuntu2604 -e CARGO_BUILD_JOBS \
+        pixelswitch-ubuntu26.04 scripts/deb.sh --dentro
+fi
+
 version=$(scripts/version.sh)
 arch=$(dpkg --print-architecture)
 work=target/deb
@@ -43,7 +57,10 @@ Recommends: mesa-vulkan-drivers, gstreamer1.0-plugins-extra, gstreamer1.0-plugin
 Section: video
 Priority: optional
 Homepage: https://github.com/jaso69/PixelSwitch-4K
-Description: mesa de mezclas de vídeo por software
+Description: software video switcher
+ PixelSwitch 4K mixes capture cards, network streams, videos and images, and
+ shows the program, auxiliaries or a multiview on each monitor.
+ .
  PixelSwitch 4K mezcla capturadoras, señales de red, vídeos e imágenes, y saca
  el programa, los auxiliares o el multiview por cada monitor. Se maneja con su
  interfaz, en el mismo equipo o en otro, y desde otros sistemas por la red.

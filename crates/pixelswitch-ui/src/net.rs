@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use eframe::egui::{self, ColorImage};
+use pixelswitch_proto::idioma::tr;
 use pixelswitch_proto::{lock, Bus, Command, Device, Event, SoundDevice, State};
 
 use crate::files::Listing;
@@ -105,7 +106,7 @@ fn decode(jpeg: &str) -> Result<ColorImage, Box<dyn std::error::Error>> {
 }
 
 fn session(addr: &str, shared: &Mutex<Option<TcpStream>>, password: &Mutex<Option<String>>, tx: &Sender<Net>, ctx: Option<&egui::Context>, surface: &Sender<surface::In>) -> Result<End, Box<dyn std::error::Error>> {
-    let to = addr.to_socket_addrs()?.next().ok_or("dirección no válida")?;
+    let to = addr.to_socket_addrs()?.next().ok_or(tr("dirección no válida", "invalid address"))?;
     let stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;

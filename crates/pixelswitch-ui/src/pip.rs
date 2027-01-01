@@ -3,6 +3,8 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, ComboBox, CursorIcon, DragValue, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Command, INPUTS, Kind, PIP_BORDER_MAX, Pip, PipState, State};
 
 use crate::{App, key, theme};
@@ -92,45 +94,49 @@ fn sample(p: &ColorImage, at: Vec2) -> Option<[u8; 3]> {
     average(&near)
 }
 
-const PLACES: [(&str, f32, f32); 6] = [
-    ("Arriba izq.", 0.0, 0.0),
-    ("Arriba dcha.", 1.0, 0.0),
-    ("Centro izq.", 0.0, 0.5),
-    ("Centro dcha.", 1.0, 0.5),
-    ("Abajo izq.", 0.0, 1.0),
-    ("Abajo dcha.", 1.0, 1.0),
-];
+fn places() -> [(&'static str, f32, f32); 6] {
+    [
+    (tr("Arriba izq.", "Top left"), 0.0, 0.0),
+    (tr("Arriba dcha.", "Top right"), 1.0, 0.0),
+    (tr("Centro izq.", "Mid left"), 0.0, 0.5),
+    (tr("Centro dcha.", "Mid right"), 1.0, 0.5),
+    (tr("Abajo izq.", "Bottom left"), 0.0, 1.0),
+    (tr("Abajo dcha.", "Bottom right"), 1.0, 1.0),
+    ]
+}
 /// Width over height.
-const SHAPES: [(&str, Option<f32>); 3] = [("Entera", None), ("Cuadrada", Some(1.0)), ("Vertical", Some(9.0 / 16.0))];
+fn shapes() -> [(&'static str, Option<f32>); 3] {
+    [(tr("Entera", "Whole"), None), (tr("Cuadrada", "Square"), Some(1.0)), (tr("Vertical", "Portrait"), Some(9.0 / 16.0))]
+}
 
 fn source_name(s: &State, n: usize) -> String {
     let name = s.inputs.get(n.wrapping_sub(1)).map(|i| i.config.name.as_str()).unwrap_or_default();
-    if name.is_empty() { format!("Entrada {n}") } else { format!("{n} · {name}") }
+    if name.is_empty() { t!("Entrada {n}", "Input {n}") } else { format!("{n} · {name}") }
 }
 
 /// Puts one of them on air, or takes it off.
 fn air(app: &App, ui: &mut Ui, i: usize, p: &PipState, name: String, width: f32) {
     let lit = p.on || p.level > 0.0;
     let air = egui::Button::new(RichText::new(name).color(if lit { Color32::WHITE } else { theme::TEXT })).truncate().fill(if lit { theme::RED } else { theme::KEY });
-    if ui.add_sized([width, 32.0], air).on_hover_text(if p.on { "Quitar del aire" } else { "Poner en el aire" }).clicked() {
+    if ui.add_sized([width, 32.0], air).on_hover_text(if p.on { tr("Quitar del aire", "Take off air") } else { tr("Poner en el aire", "Put on air") }).clicked() {
         app.send(Command::Pip { pip: i + 1, on: !p.on });
     }
 }
 
 /// To see it only in the preview.
 fn look(app: &App, ui: &mut Ui, i: usize, p: &PipState) {
-    let look = egui::Button::new("Previo").fill(if p.preview { theme::GREEN } else { theme::KEY });
-    if ui.add_sized([74.0, 32.0], look).on_hover_text("Verla solo en el previo, para prepararla").clicked() {
+    let look = egui::Button::new(tr("Previo", "Preview")).fill(if p.preview { theme::GREEN } else { theme::KEY });
+    if ui.add_sized([74.0, 32.0], look).on_hover_text(tr("Verla solo en el previo, para prepararla", "See it only in the preview, to get it ready")).clicked() {
         app.send(Command::PipPreview { pip: i + 1, on: !p.preview });
     }
 }
 
 /// Changes places with the program.
 fn swap(app: &mut App, ui: &mut Ui, i: usize, p: &PipState) {
-    let button = egui::Button::new("Invertir").fill(theme::KEY).min_size(Vec2::new(74.0, 32.0));
-    let why = if p.config.key.on { "Con croma no se puede invertir: se vería la tela" } else { "Primero hay que poner el PiP en el aire" };
+    let button = egui::Button::new(tr("Invertir", "Swap")).fill(theme::KEY).min_size(Vec2::new(74.0, 32.0));
+    let why = if p.config.key.on { tr("Con croma no se puede invertir: se vería la tela", "It cannot be swapped with chroma key: the backdrop would show") } else { tr("Primero hay que poner el PiP en el aire", "The PiP has to be on air first") };
     let response = ui.add_enabled(p.on && !p.config.key.on, button);
-    if response.on_hover_text("Lo del PiP pasa a pantalla completa, y lo del programa al PiP. Otra vez, y vuelve como estaba").on_disabled_hover_text(why).clicked() {
+    if response.on_hover_text(tr("Lo del PiP pasa a pantalla completa, y lo del programa al PiP. Otra vez, y vuelve como estaba", "The PiP goes full screen, and the program goes to the PiP. Press again to go back")).on_disabled_hover_text(why).clicked() {
         // What was being adjusted had the other input.
         app.pip.draft = None;
         app.send(Command::SwapPip { pip: i + 1 });
@@ -144,7 +150,7 @@ pub fn row(app: &mut App, ui: &mut Ui, s: &State) -> bool {
         let width = ((ui.available_width() - 2.0 * 90.0 - 100.0) / 2.0).clamp(80.0, 170.0);
         for (i, p) in s.pips.iter().enumerate() {
             if p.config.source == 0 {
-                if ui.add_sized([width + 82.0, 32.0], egui::Button::new(RichText::new(format!("PiP {}: añadir…", i + 1)).color(theme::MUTED))).clicked() {
+                if ui.add_sized([width + 82.0, 32.0], egui::Button::new(RichText::new(t!("PiP {}: añadir…", "PiP {}: add…", i + 1)).color(theme::MUTED))).clicked() {
                     (app.pip.which, app.pip.tab, adjust) = (i, Tab::Box, true);
                 }
                 continue;
@@ -152,7 +158,7 @@ pub fn row(app: &mut App, ui: &mut Ui, s: &State) -> bool {
             air(app, ui, i, p, format!("PiP {}: {}", i + 1, source_name(s, p.config.source)), width);
             swap(app, ui, i, p);
         }
-        adjust |= ui.button("Ajustar").clicked();
+        adjust |= ui.button(tr("Ajustar", "Adjust")).clicked();
     });
     adjust
 }
@@ -166,7 +172,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     let mut p = before.clone();
 
     ui.horizontal(|ui| {
-        for (name, tab) in [("PiP", Tab::Box), ("Croma", Tab::Key)] {
+        for (name, tab) in [("PiP", Tab::Box), (tr("Croma", "Chroma"), Tab::Key)] {
             if crate::tab(ui, name, app.pip.tab == tab, None).clicked() {
                 (app.pip.tab, app.pip.pick, app.pip.grip) = (tab, None, None);
             }
@@ -182,17 +188,17 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         if now.config.source == 0 {
             return;
         }
-        air(app, ui, which, now, if now.on { "En el aire" } else { "Poner en el aire" }.into(), 150.0);
+        air(app, ui, which, now, if now.on { tr("En el aire", "On air") } else { tr("Poner en el aire", "Put on air") }.into(), 150.0);
         look(app, ui, which, now);
         if app.pip.picking().is_some() {
-            ui.colored_label(theme::WARN, "Esta es la entrada: pulsa sobre el color que hay que quitar.");
-            if ui.button("Cancelar").clicked() {
+            ui.colored_label(theme::WARN, tr("Esta es la entrada: pulsa sobre el color que hay que quitar.", "This is the input: click on the color to remove."));
+            if ui.button(tr("Cancelar", "Cancel")).clicked() {
                 app.pip.pick = None;
             }
         } else {
             let help = match app.pip.tab {
-                Tab::Box => "Arrastra el recuadro para moverlo, y su esquina para el tamaño.",
-                Tab::Key => "Para una persona delante de una tela verde o azul.",
+                Tab::Box => tr("Arrastra el recuadro para moverlo, y su esquina para el tamaño.", "Drag the box to move it, and its corner to resize it."),
+                Tab::Key => tr("Para una persona delante de una tela verde o azul.", "For a person in front of a green or blue backdrop."),
             };
             ui.add(egui::Label::new(RichText::new(help).color(theme::MUTED)).truncate());
         }
@@ -214,7 +220,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             (p.key.on, p.key.color, app.pip.pick) = (true, color, None);
         } else if color.is_some() || since.elapsed() > PATIENCE {
             app.pip.pick = None;
-            app.warn("No encuentro un fondo verde o azul en esa entrada: prueba con el cuentagotas");
+            app.warn(tr("No encuentro un fondo verde o azul en esa entrada: prueba con el cuentagotas", "No green or blue background found in that input: try the eyedropper"));
         }
     }
     let mut remove = false;
@@ -303,12 +309,12 @@ pub fn page(app: &mut App, ui: &mut Ui) {
 fn choose(ui: &mut Ui, s: &State, which: usize) -> Option<usize> {
     let mut chosen = None;
     ui.add_space(24.0);
-    ui.heading(format!("El PiP {} está vacío. ¿Qué entrada va dentro?", which + 1));
-    ui.colored_label(theme::MUTED, "Se verá solo en el previo, hasta que lo pongas en el aire.");
+    ui.heading(t!("El PiP {} está vacío. ¿Qué entrada va dentro?", "PiP {} is empty. Which input goes inside?", which + 1));
+    ui.colored_label(theme::MUTED, tr("Se verá solo en el previo, hasta que lo pongas en el aire.", "It is only seen in the preview until you put it on air."));
     ui.add_space(8.0);
     egui::Grid::new("pip-elegir").spacing([8.0, 8.0]).show(ui, |ui| {
         for (i, input) in s.inputs.iter().enumerate() {
-            let name = if input.config.source == Kind::None { "vacía" } else if input.config.name.is_empty() { "—" } else { &input.config.name };
+            let name = if input.config.source == Kind::None { tr("vacía", "empty") } else if input.config.name.is_empty() { "—" } else { &input.config.name };
             if key(ui, Vec2::new(180.0, 64.0), &(i + 1).to_string(), name, None).clicked() {
                 chosen = Some(i + 1);
             }
@@ -326,7 +332,7 @@ fn title(ui: &mut Ui, text: &str) {
 }
 
 fn source(ui: &mut Ui, s: &State, p: &mut Pip) {
-    title(ui, "Entrada");
+    title(ui, tr("Entrada", "Input"));
     ComboBox::from_id_salt("pip-entrada").width(220.0).selected_text(source_name(s, p.source)).show_ui(ui, |ui| {
         for n in 1..=INPUTS {
             ui.selectable_value(&mut p.source, n, source_name(s, n));
@@ -340,12 +346,12 @@ fn cloth(ui: &mut Ui, s: &State, p: &mut Pip, pick: &mut Option<(Pick, usize)>) 
     if pick.is_some_and(|k| k.1 != p.source) {
         *pick = None;
     }
-    title(ui, "Fondo verde o azul");
+    title(ui, tr("Fondo verde o azul", "Green or blue background"));
     ui.horizontal(|ui| {
-        if ui.add(egui::Button::new("Quitar fondo").fill(theme::BLUE)).on_hover_text("Busca solo el color de la tela y lo quita").clicked() {
+        if ui.add(egui::Button::new(tr("Quitar fondo", "Remove background")).fill(theme::BLUE)).on_hover_text(tr("Busca solo el color de la tela y lo quita", "Finds the backdrop's color by itself and removes it")).clicked() {
             *pick = Some((Pick::Auto(Instant::now()), p.source));
         }
-        if ui.button("Cuentagotas").on_hover_text("Elegir el color pulsando sobre la imagen").clicked() {
+        if ui.button(tr("Cuentagotas", "Eyedropper")).on_hover_text(tr("Elegir el color pulsando sobre la imagen", "Choose the color by clicking on the picture")).clicked() {
             *pick = Some((Pick::Hand, p.source));
         }
     });
@@ -355,18 +361,18 @@ fn cloth(ui: &mut Ui, s: &State, p: &mut Pip, pick: &mut Option<(Pick, usize)>) 
     ui.horizontal(|ui| {
         ui.label("Color");
         ui.color_edit_button_srgb(&mut p.key.color);
-        if ui.button("Dejar el fondo").on_hover_text("Sin croma: se vuelve a ver la tela").clicked() {
+        if ui.button(tr("Dejar el fondo", "Keep background")).on_hover_text(tr("Sin croma: se vuelve a ver la tela", "No chroma key: the backdrop is seen again")).clicked() {
             p.key.on = false;
         }
     });
     if p.key.hue().is_none() {
-        ui.colored_label(theme::WARN, "Ese color es casi gris: no se puede quitar");
+        ui.colored_label(theme::WARN, tr("Ese color es casi gris: no se puede quitar", "That color is almost gray: it cannot be removed"));
     }
-    title(ui, "Afinar");
+    title(ui, tr("Afinar", "Fine-tune"));
     for (v, name, help) in [
-        (&mut p.key.reach, "Quita", "Súbelo si queda fondo; bájalo si se borra parte de la persona."),
-        (&mut p.key.soft, "Suave", "Lo gradual que es el borde: pelo, transparencias."),
-        (&mut p.key.spill, "Limpia", "Quita el reflejo de la tela en la persona."),
+        (&mut p.key.reach, tr("Quita", "Remove"), tr("Súbelo si queda fondo; bájalo si se borra parte de la persona.", "Raise it if some background is left; lower it if part of the person disappears.")),
+        (&mut p.key.soft, tr("Suave", "Soft"), tr("Lo gradual que es el borde: pelo, transparencias.", "How gradual the edge is: hair, transparencies.")),
+        (&mut p.key.spill, tr("Limpia", "Clean"), tr("Quita el reflejo de la tela en la persona.", "Removes the backdrop's reflection on the person.")),
     ] {
         let mut shown = *v * 100.0;
         ui.horizontal(|ui| {
@@ -378,8 +384,8 @@ fn cloth(ui: &mut Ui, s: &State, p: &mut Pip, pick: &mut Option<(Pick, usize)>) 
         });
         ui.label(RichText::new(help).small().color(theme::MUTED));
     }
-    title(ui, "Tamaño");
-    if ui.button("A pantalla completa").on_hover_text("La persona queda sobre lo que haya en programa").clicked() {
+    title(ui, tr("Tamaño", "Size"));
+    if ui.button(tr("A pantalla completa", "Full screen")).on_hover_text(tr("La persona queda sobre lo que haya en programa", "The person goes over whatever is in program")).clicked() {
         whole(p);
     }
 }
@@ -391,9 +397,9 @@ fn whole(p: &mut Pip) {
 /// Where it is and what shape it has. True: to be removed.
 fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, which: usize) -> bool {
     source(ui, s, p);
-    title(ui, "Sitio");
+    title(ui, tr("Sitio", "Position"));
     egui::Grid::new("pip-sitios").spacing([6.0, 6.0]).show(ui, |ui| {
-        for (i, (name, x, y)) in PLACES.into_iter().enumerate() {
+        for (i, (name, x, y)) in places().into_iter().enumerate() {
             if ui.add_sized([130.0, 28.0], egui::Button::new(name)).clicked() {
                 p.place(x, y);
             }
@@ -410,22 +416,22 @@ fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, which: usize) -> b
         }
         changed
     };
-    title(ui, "Tamaño");
+    title(ui, tr("Tamaño", "Size"));
     ui.horizontal(|ui| {
         let mut size = p.size;
         if percent(&mut size, ui, 5.0..=100.0, "") {
             p.resize(size, 0.5, 0.5);
         }
-        if ui.button("Mitad").on_hover_text("La mitad del ancho: con dos, una al lado de la otra").clicked() {
+        if ui.button(tr("Mitad", "Half")).on_hover_text(tr("La mitad del ancho: con dos, una al lado de la otra", "Half the width: with two, side by side")).clicked() {
             p.resize(0.5, 0.5, 0.5);
         }
-        if ui.button("Completa").on_hover_text("Toda la pantalla").clicked() {
+        if ui.button(tr("Completa", "Full")).on_hover_text(tr("Toda la pantalla", "The whole screen")).clicked() {
             whole(p);
         }
     });
-    title(ui, "Forma");
+    title(ui, tr("Forma", "Shape"));
     ui.horizontal(|ui| {
-        for (name, shape) in SHAPES {
+        for (name, shape) in shapes() {
             if ui.button(name).clicked() {
                 let side = shape.map_or(0.0, |a| ((1.0 - a / aspect) / 2.0).max(0.0));
                 p.crop = [side, 0.0, side, 0.0];
@@ -433,9 +439,9 @@ fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, which: usize) -> b
         }
     });
     ui.add_space(4.0);
-    egui::CollapsingHeader::new("Recorte, borde y fundido").id_salt("pip-mas").show(ui, |ui| {
+    egui::CollapsingHeader::new(tr("Recorte, borde y fundido", "Crop, border and fade")).id_salt("pip-mas").show(ui, |ui| {
         egui::Grid::new("pip-recorte").spacing([6.0, 6.0]).show(ui, |ui| {
-            for (i, name) in [(0, "Izq. "), (2, "Dcha. "), (1, "Arriba "), (3, "Abajo ")] {
+            for (i, name) in [(0, tr("Izq. ", "Left ")), (2, tr("Dcha. ", "Right ")), (1, tr("Arriba ", "Top ")), (3, tr("Abajo ", "Bottom "))] {
                 percent(&mut p.crop[i], ui, 0.0..=90.0, name);
                 if i >= 2 {
                     ui.end_row();
@@ -445,17 +451,17 @@ fn controls(ui: &mut Ui, s: &State, p: &mut Pip, aspect: f32, which: usize) -> b
         // Around someone cut out there is none.
         if !p.key.on {
             ui.horizontal(|ui| {
-                percent(&mut p.border, ui, 0.0..=PIP_BORDER_MAX * 100.0, "Borde ");
+                percent(&mut p.border, ui, 0.0..=PIP_BORDER_MAX * 100.0, tr("Borde ", "Border "));
                 ui.color_edit_button_srgb(&mut p.color);
             });
         }
         let mut seconds = p.ms as f32 / 1000.0;
-        if ui.add(DragValue::new(&mut seconds).speed(0.02).range(0.0..=10.0).fixed_decimals(1).prefix("Fundido ").suffix(" s")).on_hover_text("Lo que tarda en entrar y salir").changed() {
+        if ui.add(DragValue::new(&mut seconds).speed(0.02).range(0.0..=10.0).fixed_decimals(1).prefix(tr("Fundido ", "Fade ")).suffix(" s")).on_hover_text(tr("Lo que tarda en entrar y salir", "How long it takes to come in and go out")).changed() {
             p.ms = (seconds * 1000.0).round() as u32;
         }
     });
     ui.add_space(12.0);
-    ui.button(RichText::new(format!("Eliminar el PiP {}", which + 1)).color(theme::ERROR)).on_hover_text("Lo deja vacío. Si está en el aire, se va con su fundido").clicked()
+    ui.button(RichText::new(t!("Eliminar el PiP {}", "Delete PiP {}", which + 1)).color(theme::ERROR)).on_hover_text(tr("Lo deja vacío. Si está en el aire, se va con su fundido", "Leaves it empty. If it is on air, it goes out with its fade")).clicked()
 }
 
 #[cfg(test)]

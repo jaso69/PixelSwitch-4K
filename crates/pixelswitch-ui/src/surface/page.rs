@@ -1,5 +1,7 @@
 //! The page for the controls: what each one does.
 
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use eframe::egui::{self, Color32, ComboBox, FontId, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use super::{Action, Bind, Config, DeckView, In, MidiKey, layout, midi};
@@ -36,10 +38,10 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     };
     let mut new = config.clone();
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.heading("Mandos");
-        ui.label(RichText::new("Los que estén enchufados a este equipo. Se reconocen solos al conectarlos.").small().color(theme::MUTED));
+        ui.heading(tr("Mandos", "Controllers"));
+        ui.label(RichText::new(tr("Los que estén enchufados a este equipo. Se reconocen solos al conectarlos.", "Those plugged into this computer. They are recognized by themselves.")).small().color(theme::MUTED));
         if busy {
-            ui.colored_label(theme::WARN, "Los mandos los lleva otro PixelSwitch abierto en este equipo.");
+            ui.colored_label(theme::WARN, tr("Los mandos los lleva otro PixelSwitch abierto en este equipo.", "Another PixelSwitch open on this computer is using the controllers."));
         }
         if let Some(t) = &trouble {
             ui.colored_label(theme::WARN, t);
@@ -47,7 +49,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
         if decks.is_empty() {
             ui.strong("Stream Deck");
-            ui.colored_label(theme::MUTED, "Ninguno conectado. Al enchufarlo, las teclas ya vienen repartidas: aquí se cambian.");
+            ui.colored_label(theme::MUTED, tr("Ninguno conectado. Al enchufarlo, las teclas ya vienen repartidas: aquí se cambian.", "None connected. When you plug it in, the keys are already assigned: change them here."));
         }
         for d in &decks {
             deck(app, ui, d, &mut new);
@@ -69,7 +71,7 @@ fn deck(app: &mut App, ui: &mut Ui, d: &DeckView, config: &mut Config) {
     ui.horizontal(|ui| {
         ui.strong(&d.info.name);
         for p in 0..pages {
-            if pages > 1 && ui.selectable_label(p == page, format!("Página {}", p + 1)).clicked() {
+            if pages > 1 && ui.selectable_label(p == page, t!("Página {}", "Page {}", p + 1)).clicked() {
                 app.mandos.page = Some((serial.clone(), p));
                 app.mandos.key = None;
             }
@@ -106,10 +108,10 @@ fn deck(app: &mut App, ui: &mut Ui, d: &DeckView, config: &mut Config) {
     }
     ui.horizontal(|ui| {
         let Some((_, p, k)) = app.mandos.key.clone().filter(|c| &c.0 == serial) else {
-            ui.colored_label(theme::MUTED, "Pulsa aquí una tecla para cambiar lo que hace.");
+            ui.colored_label(theme::MUTED, tr("Pulsa aquí una tecla para cambiar lo que hace.", "Press a key here to change what it does."));
             return;
         };
-        ui.label("Esta tecla hace:");
+        ui.label(tr("Esta tecla hace:", "This key does:"));
         let mut now = d.actions[p][k];
         actions(ui, ("tecla", serial), &mut now, false);
         let own = config.decks.entry(serial.clone()).or_default();
@@ -121,7 +123,7 @@ fn deck(app: &mut App, ui: &mut Ui, d: &DeckView, config: &mut Config) {
                 own.insert(place, now);
             }
         }
-        if !own.is_empty() && ui.button("Todas como de fábrica").clicked() {
+        if !own.is_empty() && ui.button(tr("Todas como de fábrica", "All back to default")).clicked() {
             own.clear();
         }
         if own.is_empty() {
@@ -132,9 +134,9 @@ fn deck(app: &mut App, ui: &mut Ui, d: &DeckView, config: &mut Config) {
 
 fn midi_controls(app: &mut App, ui: &mut Ui, ports: &[String], config: &mut Config, learning: bool, learned: Option<(String, MidiKey)>) {
     if ports.is_empty() {
-        ui.colored_label(theme::MUTED, "Ninguno conectado.");
+        ui.colored_label(theme::MUTED, tr("Ninguno conectado.", "None connected."));
     } else {
-        ui.colored_label(theme::MUTED, format!("Conectados: {}", ports.join(", ")));
+        ui.colored_label(theme::MUTED, t!("Conectados: {}", "Connected: {}", ports.join(", ")));
     }
     if let Some((port, key)) = learned {
         config.midi.retain(|b| (&b.port, b.key) != (&port, key));
@@ -142,14 +144,14 @@ fn midi_controls(app: &mut App, ui: &mut Ui, ports: &[String], config: &mut Conf
     }
     ui.horizontal(|ui| {
         if learning {
-            ui.colored_label(theme::WARN, format!("Mueve o pulsa el mando para «{}»…", app.mandos.action.label()));
-            if ui.button("Cancelar").clicked() {
+            ui.colored_label(theme::WARN, t!("Mueve o pulsa el mando para «{}»…", "Move or press the control for “{}”…", app.mandos.action.label()));
+            if ui.button(tr("Cancelar", "Cancel")).clicked() {
                 app.surface.status.lock().unwrap().learning = false;
             }
             return;
         }
         actions(ui, "aprender", &mut app.mandos.action, true);
-        if ui.add_enabled(!ports.is_empty(), egui::Button::new("Aprender").fill(theme::BLUE)).on_hover_text("Y después, mover o pulsar el mando").clicked() {
+        if ui.add_enabled(!ports.is_empty(), egui::Button::new(tr("Aprender", "Learn")).fill(theme::BLUE)).on_hover_text(tr("Y después, mover o pulsar el mando", "Then, move or press the control")).clicked() {
             app.surface.status.lock().unwrap().learning = true;
         }
         for p in ports.iter().filter(|p| p.contains("nanoKONTROL2")) {
@@ -159,7 +161,7 @@ fn midi_controls(app: &mut App, ui: &mut Ui, ports: &[String], config: &mut Conf
             if all.is_empty() {
                 continue;
             }
-            if ui.button("Usar el reparto para nanoKONTROL2").on_hover_text("Faders: volumen. S: previo. R: programa. M: silencio. Play: AUTO. Stop: CUT").clicked() {
+            if ui.button(tr("Usar el reparto para nanoKONTROL2", "Use the nanoKONTROL2 layout")).on_hover_text(tr("Faders: volumen. S: previo. R: programa. M: silencio. Play: AUTO. Stop: CUT", "Faders: volume. S: preview. R: program. M: mute. Play: AUTO. Stop: CUT")).clicked() {
                 config.midi.extend(all);
                 break;
             }
@@ -169,10 +171,10 @@ fn midi_controls(app: &mut App, ui: &mut Ui, ports: &[String], config: &mut Conf
     egui::Grid::new("midi").spacing([16.0, 6.0]).show(ui, |ui| {
         for (i, b) in config.midi.iter_mut().enumerate() {
             let there = ports.contains(&b.port);
-            ui.colored_label(if there { theme::TEXT } else { theme::MUTED }, format!("{}{}", b.port, if there { "" } else { " (desconectado)" }));
+            ui.colored_label(if there { theme::TEXT } else { theme::MUTED }, format!("{}{}", b.port, if there { "" } else { tr(" (desconectado)", " (disconnected)") }));
             ui.label(b.key.label());
             actions(ui, ("midi", i), &mut b.action, true);
-            if ui.button("Quitar").clicked() {
+            if ui.button(tr("Quitar", "Remove")).clicked() {
                 remove = Some(i);
             }
             ui.end_row();
@@ -182,6 +184,6 @@ fn midi_controls(app: &mut App, ui: &mut Ui, ports: &[String], config: &mut Conf
         config.midi.remove(i);
     }
     if config.midi.iter().any(|b| b.action.slides()) {
-        ui.label(RichText::new("Un fader de volumen no actúa hasta que pasa por el nivel que hay, para que el sonido no dé un salto. La palanca, hasta que toca uno de sus extremos.").small().color(theme::MUTED));
+        ui.label(RichText::new(tr("Un fader de volumen no actúa hasta que pasa por el nivel que hay, para que el sonido no dé un salto. La palanca, hasta que toca uno de sus extremos.", "A volume fader does nothing until it passes through the current level, so that the sound does not jump. The T-bar, until it touches one of its ends.")).small().color(theme::MUTED));
     }
 }

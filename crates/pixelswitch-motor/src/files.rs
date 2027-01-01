@@ -13,6 +13,8 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Event, FileEntry, FileKind, Folder};
 
 use crate::input::{Running, lock};
@@ -37,14 +39,14 @@ fn places() -> Vec<Folder> {
     }
     use gst::glib::UserDirectory as D;
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    for (name, which) in [("Descargas", D::Downloads), ("Escritorio", D::Desktop), ("Vídeos", D::Videos), ("Imágenes", D::Pictures), ("Documentos", D::Documents)] {
+    for (name, which) in [(tr("Descargas", "Downloads"), D::Downloads), (tr("Escritorio", "Desktop"), D::Desktop), (tr("Vídeos", "Videos"), D::Videos), (tr("Imágenes", "Pictures"), D::Pictures), (tr("Documentos", "Documents"), D::Documents)] {
         // One that is not there is given as the home folder.
         if let Some(p) = gst::glib::user_special_dir(which).filter(|p| Some(p) != home.as_ref() && p.is_dir()) {
             all.push(folder(name, p));
         }
     }
-    all.extend(home.map(|h| folder("Carpeta personal", h)));
-    all.push(folder("Todo el equipo", "/".into()));
+    all.extend(home.map(|h| folder(tr("Carpeta personal", "Home folder"), h)));
+    all.push(folder(tr("Todo el equipo", "Whole computer"), "/".into()));
     all
 }
 
@@ -73,7 +75,7 @@ pub fn browse(dir: Option<String>) -> Event {
                 entries.push(FileEntry { name, path, kind, size: meta.len(), modified });
             }
         }
-        Err(e) => trouble = Some(if e.kind() == std::io::ErrorKind::PermissionDenied { "sin permiso para ver esta carpeta".into() } else { format!("no se puede ver esta carpeta: {e}") }),
+        Err(e) => trouble = Some(if e.kind() == std::io::ErrorKind::PermissionDenied { tr("sin permiso para ver esta carpeta", "no permission to see this folder").into() } else { t!("no se puede ver esta carpeta: {e}", "this folder cannot be shown: {e}") }),
     }
     entries.sort_by_key(|e| (e.kind != FileKind::Folder, std::cmp::Reverse(e.modified)));
     entries.truncate(MOST);

@@ -1,6 +1,8 @@
 //! The outputs: a thread for each one shows its bus on its monitor, at the monitor's
 //! pace, so that none holds up the others or the mix.
 
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -57,10 +59,10 @@ impl Output {
         let surface = instance.create_surface(window.clone())?;
         let caps = surface.get_capabilities(&gpu.adapter);
         // Not sRGB: the values of the video go to the monitor as they are.
-        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).or(caps.formats.first().copied()).with_context(|| format!("la GPU «{}» no puede mostrar en esta pantalla", gpu.name))?;
+        let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).or(caps.formats.first().copied()).with_context(|| t!("la GPU «{}» no puede mostrar en esta pantalla", "the GPU “{}” cannot draw on this screen", gpu.name))?;
         let first = window.inner_size();
         let size = Arc::new([AtomicU32::new(first.width.max(1)), AtomicU32::new(first.height.max(1))]);
-        let mut config = surface.get_default_config(&gpu.adapter, first.width.max(1), first.height.max(1)).context("pantalla sin configuración")?;
+        let mut config = surface.get_default_config(&gpu.adapter, first.width.max(1), first.height.max(1)).context(tr("pantalla sin configuración", "screen with no configuration"))?;
         config.format = format;
         config.present_mode = wgpu::PresentMode::Fifo;
         config.desired_maximum_frame_latency = 1;

@@ -12,6 +12,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::lock::{Lock, random};
 use pixelswitch_proto::{Bus, Command, Event, OutputState, PORT};
 use tracing::{error, info, warn};
@@ -141,7 +143,7 @@ impl Control {
     }
 
     fn listen(&mut self, addr: SocketAddr) -> anyhow::Result<()> {
-        let listener = TcpListener::bind(addr).with_context(|| format!("no se puede escuchar en {addr} (¿hay otra mesa en marcha?)"))?;
+        let listener = TcpListener::bind(addr).with_context(|| t!("no se puede escuchar en {addr} (¿hay otra mesa en marcha?)", "cannot listen on {addr} (is there another mixer running?)"))?;
         info!("control en {addr}");
         if !addr.ip().is_loopback() && lock(&self.lock).is_none() {
             warn!("sin contraseña no entra nadie de fuera: ponla en «Salidas y formato» o con «pixelswitch red abrir»");
@@ -231,7 +233,7 @@ fn login(reader: &mut BufReader<TcpStream>, asked: &Mutex<Option<Lock>>) -> anyh
     let mut out = reader.get_ref().try_clone()?;
     let mut say = |e: Event| out.write_all(line(&e).as_bytes());
     let Some(wanted) = lock(asked).clone() else {
-        say(Event::Denied { message: "esa mesa no tiene contraseña: hay que ponerla en su propio equipo, en «Salidas y formato»".into(), wrong: false })?;
+        say(Event::Denied { message: tr("esa mesa no tiene contraseña: hay que ponerla en su propio equipo, en «Salidas y formato»", "that mixer has no password: it has to be set on its own computer, in “Outputs”").into(), wrong: false })?;
         bail!("no hay contraseña puesta");
     };
     let nonce = random()?;
@@ -246,13 +248,13 @@ fn login(reader: &mut BufReader<TcpStream>, asked: &Mutex<Option<Lock>>) -> anyh
             wanted.opens(&p)
         }
         _ => {
-            say(Event::Denied { message: "falta la contraseña: lo primero es la orden «login»".into(), wrong: false })?;
+            say(Event::Denied { message: tr("falta la contraseña: lo primero es la orden «login»", "the password is missing: the “login” command comes first").into(), wrong: false })?;
             bail!("no ha dicho la contraseña");
         }
     };
     if !right {
         std::thread::sleep(WRONG_WAIT);
-        say(Event::Denied { message: "esa no es la contraseña".into(), wrong: true })?;
+        say(Event::Denied { message: tr("esa no es la contraseña", "that is not the password").into(), wrong: true })?;
         bail!("contraseña equivocada");
     }
     Ok(wanted)
@@ -307,7 +309,7 @@ fn read(mut reader: BufReader<TcpStream>, id: u64, tx: &Sender<Msg>) {
         // A web page open on this computer can send things here, but not without its own
         // headers first: nothing after them is listened to.
         if text.trim_ascii_start().first() != Some(&b'{') {
-            let _ = tx.send(Msg::Bad(id, "aquí solo se entienden órdenes en JSON, una por línea".into()));
+            let _ = tx.send(Msg::Bad(id, tr("aquí solo se entienden órdenes en JSON, una por línea", "only JSON commands are understood here, one per line").into()));
             return;
         }
         let msg = match serde_json::from_slice(&text) {
@@ -317,7 +319,7 @@ fn read(mut reader: BufReader<TcpStream>, id: u64, tx: &Sender<Msg>) {
                 Err(e) => Msg::Bad(id, e),
             },
             Ok(c) => Msg::Order(id, c),
-            Err(e) => Msg::Bad(id, format!("orden no válida: {e}")),
+            Err(e) => Msg::Bad(id, t!("orden no válida: {e}", "invalid command: {e}")),
         };
         if tx.send(msg).is_err() {
             return;

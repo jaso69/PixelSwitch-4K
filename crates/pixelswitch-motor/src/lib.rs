@@ -29,6 +29,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use pixelswitch_proto::idioma::tr;
 use pixelswitch_proto::{Bus, OutputState};
 use tracing::{error, info, warn};
 use winit::application::ApplicationHandler;
@@ -54,16 +55,16 @@ pub struct Args {
     /// Dirección y puerto de control, fijos. Por defecto, el 7410 de este equipo, o de toda la
     /// red si se abre desde la interfaz o con «pixelswitch red abrir». Desde otro equipo hace
     /// falta la contraseña
-    #[arg(long)]
+    #[arg(long, alias = "listen")]
     escuchar: Option<SocketAddr>,
     /// GPU que mezcla (parte de su nombre); por defecto, la más potente
     #[arg(long)]
     gpu: Option<String>,
     /// Sin salidas a monitores
-    #[arg(long)]
+    #[arg(long, alias = "no-outputs")]
     sin_salidas: bool,
     /// Enseña además una señal en una ventana, para pruebas: program, multiview, aux1…
-    #[arg(long)]
+    #[arg(long, alias = "window")]
     ventana: Vec<Bus>,
     /// The file its output goes to, for it not to grow without end.
     #[arg(long, hide = true)]
@@ -141,7 +142,7 @@ impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop, attrs: winit::window::WindowAttributes, name: String, cursor: bool) {
         // The name of its .desktop file, where the desktop takes the icon from.
         let attrs = attrs.with_name("pixelswitch", "");
-        let opened = event_loop.create_window(attrs).context("no se puede abrir la ventana").and_then(|w| {
+        let opened = event_loop.create_window(attrs).context(tr("no se puede abrir la ventana", "cannot open the window")).and_then(|w| {
             w.set_cursor_visible(cursor);
             Output::start(&self.instance, self.gpu.clone(), self.stage.clone(), Arc::new(w), name.clone())
         });
@@ -262,5 +263,5 @@ fn work(args: Args) -> anyhow::Result<()> {
     let _ = tx.send(Msg::Quit);
     // Its windows first: they draw with what is about to go.
     app.windows.clear();
-    engine.join().map_err(|_| anyhow::anyhow!("el motor ha fallado"))
+    engine.join().map_err(|_| anyhow::anyhow!(tr("el motor ha fallado", "the engine has failed")))
 }

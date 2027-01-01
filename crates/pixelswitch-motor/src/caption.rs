@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Title, TitleStyle};
 use tracing::warn;
 
@@ -76,9 +78,9 @@ impl Drawer {
 fn load<'a>(path: &str, last: &'a mut Option<(String, image::RgbaImage)>) -> Result<&'a image::RgbaImage, String> {
     if last.as_ref().is_none_or(|l| l.0 != path) {
         let read = || -> anyhow::Result<image::RgbaImage> { Ok(image::ImageReader::open(path)?.with_guessed_format()?.decode()?.into_rgba8()) };
-        *last = Some((path.into(), read().map_err(|e| format!("no se puede abrir: {e}"))?));
+        *last = Some((path.into(), read().map_err(|e| t!("no se puede abrir: {e}", "cannot be opened: {e}"))?));
     }
-    last.as_ref().map(|l| &l.1).ok_or_else(|| "sin imagen".into())
+    last.as_ref().map(|l| &l.1).ok_or_else(|| tr("sin imagen", "no image").into())
 }
 
 /// With the colour weighed by how much is seen: otherwise what is hidden in the

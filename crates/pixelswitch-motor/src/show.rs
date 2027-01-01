@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Audio, Bus, CHANNELS, DELAY_MAX_MS, GAIN_MAX_DB, SILENCE_DB, Format, INPUTS, InputConfig, Kind, MEMORIES, Pattern, RecordConfig};
 use pixelswitch_proto::lock::Lock;
 use serde::{Deserialize, Serialize};
@@ -76,8 +78,8 @@ impl Default for Show {
     fn default() -> Show {
         let input = |name: &str, source| InputConfig { name: name.into(), source };
         let mut inputs = vec![
-            input("Barras", Kind::Pattern { pattern: Pattern::Bars }),
-            input("Movimiento", Kind::Pattern { pattern: Pattern::Ball }),
+            input(tr("Barras", "Bars"), Kind::Pattern { pattern: Pattern::Bars }),
+            input(tr("Movimiento", "Motion"), Kind::Pattern { pattern: Pattern::Ball }),
         ];
         inputs.resize_with(INPUTS, Default::default);
         // No outputs: the first time, no monitor is taken without asking.
@@ -98,7 +100,7 @@ pub fn repair(a: &mut Audio) {
 pub fn default_path() -> anyhow::Result<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME") {
         Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("HOME").context("no hay carpeta personal (HOME)")?).join(".config"),
+        None => PathBuf::from(std::env::var_os("HOME").context(tr("no hay carpeta personal (HOME)", "there is no home folder (HOME)"))?).join(".config"),
     };
     Ok(base.join("pixelswitch/pixelswitch.json"))
 }
@@ -111,7 +113,7 @@ impl Show {
             Err(e) => return Err(e).with_context(|| path.display().to_string()),
         };
         // Not replaced by the default one: it would be lost on saving.
-        let mut show: Show = serde_json::from_slice(&text).with_context(|| format!("{} no se entiende; corrígelo o quítalo", path.display()))?;
+        let mut show: Show = serde_json::from_slice(&text).with_context(|| t!("{} no se entiende; corrígelo o quítalo", "{} cannot be understood; fix it or remove it", path.display()))?;
         show.inputs.resize_with(INPUTS, Default::default);
         show.mixer.repair();
         show.audio.channels.resize_with(CHANNELS, Default::default);

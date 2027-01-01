@@ -1,6 +1,8 @@
 //! The page for the memories: the table kept as it was, to have it ready for an event.
 
 use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, Ui, Vec2};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Command, MEMORIES, NAME_CHARS, State};
 
 use crate::{App, theme};
@@ -31,15 +33,15 @@ pub fn row(app: &App, ui: &mut Ui, s: &State) -> bool {
     let mut more = false;
     ui.horizontal(|ui| {
         if s.memories.is_empty() {
-            ui.colored_label(theme::MUTED, "Ninguno guardado todavía.");
+            ui.colored_label(theme::MUTED, tr("Ninguno guardado todavía.", "None saved yet."));
         }
         let fit = (((ui.available_width() - 90.0) / 118.0) as usize).clamp(2, 8);
         for (i, m) in s.memories.iter().enumerate().take(fit) {
-            if ui.add_sized([110.0, 32.0], egui::Button::new(&m.name).truncate()).on_hover_text(format!("{}\nPone su programa, PiP, logotipo y auxiliares", m.name)).clicked() {
+            if ui.add_sized([110.0, 32.0], egui::Button::new(&m.name).truncate()).on_hover_text(t!("{}\nPone su programa, PiP, logotipo y auxiliares", "{}\nSets its program, PiP, logo and auxiliaries", m.name)).clicked() {
                 app.send(Command::LoadMemory { memory: i + 1, scene: true });
             }
         }
-        more = ui.button(if s.memories.is_empty() { "Guardar uno" } else { "Más" }).clicked();
+        more = ui.button(if s.memories.is_empty() { tr("Guardar uno", "Save one") } else { tr("Más", "More") }).clicked();
     });
     more
 }
@@ -49,16 +51,16 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     ask(app, ui.ctx(), &s);
     ui.horizontal(|ui| {
         ui.heading("Presets");
-        let field = ui.add(TextEdit::singleline(&mut app.memory.name).hint_text("Nombre: Gala, Congreso día 1…").desired_width(260.0).char_limit(NAME_CHARS));
+        let field = ui.add(TextEdit::singleline(&mut app.memory.name).hint_text(tr("Nombre: Gala, Congreso día 1…", "Name: Gala, Conference day 1…")).desired_width(260.0).char_limit(NAME_CHARS));
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let save = ui.add_enabled(s.memories.len() < MEMORIES, egui::Button::new("Guardar la mesa como está").fill(theme::BLUE)).clicked();
+        let save = ui.add_enabled(s.memories.len() < MEMORIES, egui::Button::new(tr("Guardar la mesa como está", "Save the mixer as it is")).fill(theme::BLUE)).clicked();
         if (save || enter) && s.memories.len() < MEMORIES {
             let name = std::mem::take(&mut app.memory.name);
             app.send(Command::SaveMemory { memory: None, name });
         }
     });
-    ui.colored_label(theme::MUTED, "Guarda entradas, sonido, PiP, rótulos, logotipo y lo que hay en programa. No guarda monitores, formato, grabación ni emisión.");
-    ui.colored_label(theme::MUTED, "«Solo escena» cambia programa, PiP, logotipo y auxiliares, con la transición que se guardó: para usarlo en directo.");
+    ui.colored_label(theme::MUTED, tr("Guarda entradas, sonido, PiP, rótulos, logotipo y lo que hay en programa. No guarda monitores, formato, grabación ni emisión.", "Saves inputs, sound, PiP, titles, logo and what is in program. It does not save monitors, format, recording or streaming."));
+    ui.colored_label(theme::MUTED, tr("«Solo escena» cambia programa, PiP, logotipo y auxiliares, con la transición que se guardó: para usarlo en directo.", "“Scene only” changes program, PiP, logo and auxiliaries, with the saved transition: for live use."));
     ui.add_space(6.0);
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for (i, m) in s.memories.iter().enumerate() {
@@ -75,24 +77,24 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                     } else if field.has_focus() {
                         app.memory.draft = Some((i, name));
                     }
-                    if ui.add_sized([110.0, 32.0], egui::Button::new("Cargar todo").fill(theme::BLUE)).clicked() {
+                    if ui.add_sized([110.0, 32.0], egui::Button::new(tr("Cargar todo", "Load all")).fill(theme::BLUE)).clicked() {
                         if live(&s) {
                             app.memory.ask = Some(Ask::Load(i));
                         } else {
                             app.send(Command::LoadMemory { memory: i + 1, scene: false });
                         }
                     }
-                    if ui.add_sized([110.0, 32.0], egui::Button::new("Solo escena")).clicked() {
+                    if ui.add_sized([110.0, 32.0], egui::Button::new(tr("Solo escena", "Scene only"))).clicked() {
                         app.send(Command::LoadMemory { memory: i + 1, scene: true });
                     }
-                    if ui.button("Guardar encima").clicked() {
+                    if ui.button(tr("Guardar encima", "Overwrite")).clicked() {
                         app.memory.ask = Some(Ask::Over(i));
                     }
-                    if ui.button("Borrar").clicked() {
+                    if ui.button(tr("Borrar", "Delete")).clicked() {
                         app.memory.ask = Some(Ask::Delete(i));
                     }
                     let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-                    let about = format!("{} · {} · programa: {}", count(m.inputs, "entrada", "entradas"), count(m.titles, "rótulo", "rótulos"), m.program);
+                    let about = t!("{} · {} · programa: {}", "{} · {} · program: {}", count(m.inputs, tr("entrada", "input"), tr("entradas", "inputs")), count(m.titles, tr("rótulo", "title"), tr("rótulos", "titles")), m.program);
                     ui.add(egui::Label::new(RichText::new(about).color(theme::MUTED)).truncate());
                 });
             });
@@ -108,9 +110,9 @@ fn ask(app: &mut App, ctx: &egui::Context, s: &State) {
         return;
     };
     let (title, text, yes, order) = match what {
-        Ask::Load(_) => ("¿Cargar todo el preset?", "La mesa está en uso: cambiarán de golpe las entradas, el programa y el sonido, y se verá.", "Cargar todo", Command::LoadMemory { memory: i + 1, scene: false }),
-        Ask::Over(_) => ("¿Guardar encima?", "Se pierde lo que tenía ese preset, y queda la mesa como está ahora.", "Guardar encima", Command::SaveMemory { memory: Some(i + 1), name: String::new() }),
-        Ask::Delete(_) => ("¿Borrar el preset?", "No se puede recuperar.", "Borrar", Command::DeleteMemory { memory: i + 1 }),
+        Ask::Load(_) => (tr("¿Cargar todo el preset?", "Load the whole preset?"), tr("La mesa está en uso: cambiarán de golpe las entradas, el programa y el sonido, y se verá.", "The mixer is in use: inputs, program and sound will change at once, and it will be seen."), tr("Cargar todo", "Load all"), Command::LoadMemory { memory: i + 1, scene: false }),
+        Ask::Over(_) => (tr("¿Guardar encima?", "Overwrite?"), tr("Se pierde lo que tenía ese preset, y queda la mesa como está ahora.", "What that preset had is lost, and the mixer as it is now takes its place."), tr("Guardar encima", "Overwrite"), Command::SaveMemory { memory: Some(i + 1), name: String::new() }),
+        Ask::Delete(_) => (tr("¿Borrar el preset?", "Delete the preset?"), tr("No se puede recuperar.", "It cannot be recovered."), tr("Borrar", "Delete"), Command::DeleteMemory { memory: i + 1 }),
     };
     let mut close = false;
     let modal = egui::Modal::new(egui::Id::unique("memoria")).show(ctx, |ui| {
@@ -124,7 +126,7 @@ fn ask(app: &mut App, ctx: &egui::Context, s: &State) {
                 app.send(order);
                 close = true;
             }
-            close |= ui.button("Cancelar").clicked();
+            close |= ui.button(tr("Cancelar", "Cancel")).clicked();
         });
     });
     if close || modal.should_close() {

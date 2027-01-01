@@ -11,25 +11,30 @@ and PDFs, records in MP4 and streams over RTMP or SRT. Free and open source, GPL
 
 - **Download:** `.deb` for Ubuntu and `.rpm` for Fedora, in [Releases](https://github.com/jaso69/PixelSwitch-4K/releases/latest).
 - **More information and screenshots:** [studioav-os.com/en/pixelswitch](https://studioav-os.com/en/pixelswitch/)
-- **Language:** the interface, the manual and the rest of this README are in Spanish only for now.
+- **Language:** the interface and the manual are in English and Spanish. It follows the system language, and the
+  EN/ES button at the top changes it. The rest of this README is in Spanish.
 
 Part of [StudioAV-OS](https://studioav-os.com/en/), a Linux distribution for auditoriums and control rooms. Issues in English are welcome.
 
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.17.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.17.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.18.0_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.18.0-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
-`scripts/deb.sh` (en la misma versión de Ubuntu a la que van destinados) y `scripts/rpm.sh`
+`scripts/deb.sh` (en Ubuntu, para esa versión; en otro Linux, para la 26.04, con docker o podman) y `scripts/rpm.sh`
 (en cualquier Linux con docker o podman), y quedan en `dist/`.
 
 El manual de uso está dentro del programa, en «Ayuda» o con `F1` (`crates/pixelswitch-ui/src/ayuda.md`).
 
 En Fedora, los vídeos y cámaras H.264/H.265 pueden necesitar los códecs de
 [RPM Fusion](https://rpmfusion.org/Configuration).
+
+## Idioma
+
+Español e inglés: el del sistema, o el que se elija con el botón EN/ES de arriba.
 
 ## Sonido
 
@@ -217,7 +222,7 @@ printf '{"cmd":"preview","input":3}\n{"cmd":"auto"}\n' | nc -q1 127.0.0.1 7410
 ```
 
 Órdenes: `cut`, `auto`, `ftb`, `program`, `preview`, `transition`, `tbar`, `aux`, `send_aux`, `pip`, `pip_preview`, `swap_pip`, `set_pip`, `remove_pip`, `save_memory`, `load_memory`, `rename_memory`, `delete_memory`, `title`, `title_preview`, `set_titles`, `set_title_style`, `logo`, `logo_preview`, `set_logo`,
-`set_input`, `set_page`, `turn_page`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `quit` (solo desde el propio equipo). Sus campos están en
+`set_input`, `set_page`, `turn_page`, `set_output`, `set_ndi`, `set_audio`, `master`, `set_sound_output`, `meters`, `record`, `stream`, `set_recording`, `set_stream`, `set_format`, `scan`, `browse`, `thumb`, `view`, `language` y `quit` (estas dos, solo desde el propio equipo). Sus campos están en
 `crates/pixelswitch-proto/src/lib.rs`. Señales: `program`, `preview`, `multiview`, `input1`…`input8`,
 `aux1`…`aux8`, `aux` (el elegido con `send_aux`), `black`.
 

@@ -1,6 +1,7 @@
 //! The password of the control port. It does not travel, nor is it kept: the engine keeps
 //! something made from it, and whoever comes proves to be able to make the same.
 
+use crate::t;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hmac::{Hmac, Mac};
@@ -55,7 +56,7 @@ impl Lock {
     /// It takes a while.
     pub fn new(password: &str) -> Result<Lock, String> {
         if password.chars().count() < PASSWORD_MIN {
-            return Err(format!("la contraseña necesita al menos {PASSWORD_MIN} caracteres"));
+            return Err(t!("la contraseña necesita al menos {PASSWORD_MIN} caracteres", "the password needs at least {PASSWORD_MIN} characters"));
         }
         let salt = random().map_err(|e| e.to_string())?;
         Ok(Lock { key: key(password, &salt, ROUNDS), salt, rounds: ROUNDS })

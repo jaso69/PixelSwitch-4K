@@ -1,6 +1,7 @@
-//! The manual, inside the program: `ayuda.md`, with a list of its sections and a search.
+//! The manual, inside the program: `ayuda.md` and `help.md`, with a list of its sections and a search.
 //! Of Markdown, only what is used there.
 
+use pixelswitch_proto::idioma::tr;
 use std::sync::OnceLock;
 
 use eframe::egui::text::{LayoutJob, TextFormat};
@@ -25,8 +26,9 @@ struct Section {
 }
 
 fn manual() -> &'static [Section] {
-    static MANUAL: OnceLock<Vec<Section>> = OnceLock::new();
-    MANUAL.get_or_init(|| parse(include_str!("ayuda.md")))
+    static ES: OnceLock<Vec<Section>> = OnceLock::new();
+    static EN: OnceLock<Vec<Section>> = OnceLock::new();
+    if pixelswitch_proto::idioma::english() { EN.get_or_init(|| parse(include_str!("help.md"))) } else { ES.get_or_init(|| parse(include_str!("ayuda.md"))) }
 }
 
 fn parse(text: &'static str) -> Vec<Section> {
@@ -77,7 +79,7 @@ impl Reader {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(Vec2::new(SIDE, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(SIDE);
-                ui.add(TextEdit::singleline(&mut self.query).hint_text("Buscar en la ayuda").desired_width(SIDE - 16.0));
+                ui.add(TextEdit::singleline(&mut self.query).hint_text(tr("Buscar en la ayuda", "Search the help")).desired_width(SIDE - 16.0));
                 ui.add_space(4.0);
                 ScrollArea::vertical().id_salt("ayuda-indice").show(ui, |ui| {
                     for (i, s) in manual().iter().enumerate() {
@@ -119,7 +121,7 @@ impl Reader {
             }
         }
         if !found {
-            ui.colored_label(theme::MUTED, "No hay nada con esas palabras. Prueba con una sola.");
+            ui.colored_label(theme::MUTED, tr("No hay nada con esas palabras. Prueba con una sola.", "Nothing with those words. Try just one."));
         }
     }
 }
@@ -163,7 +165,7 @@ fn item(line: &str) -> Option<(&str, &str)> {
 
 fn command(ui: &mut Ui, line: &str) {
     ui.horizontal_top(|ui| {
-        if ui.button("Copiar").clicked() {
+        if ui.button(tr("Copiar", "Copy")).clicked() {
             ui.ctx().copy_text(line.into());
         }
         ui.add(Label::new(RichText::new(line).monospace()).wrap());
@@ -184,10 +186,19 @@ fn styled(text: &str) -> LayoutJob {
 mod tests {
     use super::*;
 
+    /// Without changing the language: the other tests run at the same time.
+    fn both() -> [Vec<Section>; 2] {
+        [parse(include_str!("ayuda.md")), parse(include_str!("help.md"))]
+    }
+
     #[test]
     fn well_written() {
-        assert_eq!(manual()[0].name, "Primeros pasos");
-        for s in manual() {
+        let [es, en] = both();
+        assert_eq!((es[0].name, en[0].name), ("Primeros pasos", "First steps"));
+        // Line by line: what is added to one goes in the other too.
+        let shape = |m: &[Section]| m.iter().map(|s| s.topics.iter().map(|t| t.text.len()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(shape(&es), shape(&en));
+        for s in es.iter().chain(&en) {
             assert!(!s.topics.is_empty(), "{}", s.name);
             for t in &s.topics {
                 assert!(!t.text.is_empty(), "{}", t.title);
@@ -199,8 +210,10 @@ mod tests {
 
     #[test]
     fn every_page_has_its_section() {
-        for (name, page) in crate::PAGES {
-            assert!(page == crate::Page::Help || manual().iter().any(|s| s.name == name), "{name}");
+        let [es, en] = both();
+        for page in crate::PAGES {
+            let (a, b) = page.names();
+            assert!(page == crate::Page::Help || es.iter().any(|s| s.name == a) && en.iter().any(|s| s.name == b), "{a} {b}");
         }
     }
 

@@ -14,6 +14,8 @@ use gstreamer_app as gst_app;
 use gstreamer_sdp as gst_sdp;
 use gstreamer_video as gst_video;
 use gst_video::prelude::*;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Format, Kind, Pattern, Signal};
 use tracing::{info, warn};
 
@@ -313,7 +315,7 @@ fn read(loader: &dyn Fn() -> Loader, path: &str, format: Format, shared: &Shared
         let Some((_, p)) = ready.iter().find(|r| r.0 == page) else { continue };
         *lock(&shared.frame) = loader().still(p.width, p.height, &p.data);
         shared.pages.store(pdf.pages, Ordering::Relaxed);
-        shared.set(Signal::Ok, format!("{}×{}, {} {}", p.width, p.height, pdf.pages, if pdf.pages == 1 { "página" } else { "páginas" }));
+        shared.set(Signal::Ok, format!("{}×{}, {} {}", p.width, p.height, pdf.pages, if pdf.pages == 1 { tr("página", "page") } else { tr("páginas", "pages") }));
         (shown, bad) = (page, 0);
     }
     Ok(())
@@ -337,7 +339,7 @@ fn load_image(path: &str) -> anyhow::Result<(u32, u32, Vec<u8>, String)> {
 }
 
 fn make(name: &str) -> anyhow::Result<gst::Element> {
-    gst::ElementFactory::make(name).build().with_context(|| format!("falta el elemento «{name}» de GStreamer"))
+    gst::ElementFactory::make(name).build().with_context(|| t!("falta el elemento «{name}» de GStreamer", "the GStreamer element “{name}” is missing"))
 }
 
 /// What to ask of a capture card, best first: the mixer's own size, uncompressed if it
@@ -400,7 +402,7 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             src.set_property("device", device);
             pipeline.add(&src)?;
             // Opened already, so that it says what it can give.
-            src.set_state(gst::State::Ready).with_context(|| format!("no se puede abrir {device}"))?;
+            src.set_state(gst::State::Ready).with_context(|| t!("no se puede abrir {device}", "cannot open {device}"))?;
             let available = src.static_pad("src").context("v4l2src sin salida")?.query_caps(None);
             let caps = choose_capture(&available, format);
             let filter = make("capsfilter")?;
@@ -419,7 +421,7 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             Ok(true)
         }
         Kind::Video { path } => {
-            let uri = gst::glib::filename_to_uri(path, None).context("ruta no válida (tiene que ser completa)")?;
+            let uri = gst::glib::filename_to_uri(path, None).context(tr("ruta no válida (tiene que ser completa)", "invalid path (it has to be a full one)"))?;
             decode_uri(&uri, false, pipeline, sink, sound)?;
             Ok(false)
         }
@@ -438,7 +440,7 @@ fn build(kind: &Kind, format: Format, whole: bool, pipeline: &gst::Pipeline, sin
             pipeline.add_many([&src, &demux, &deinterlace, &convert, sink])?;
             src.link(&demux)?;
             // Where it looks for its library.
-            src.set_state(gst::State::Ready).context("este equipo no tiene la librería de NDI")?;
+            src.set_state(gst::State::Ready).context(tr("este equipo no tiene la librería de NDI", "this computer does not have the NDI library"))?;
             gst::Element::link_many([&deinterlace, &convert, sink])?;
             link(&demux, &deinterlace, Some((sound.clone(), Pace::Arrival)));
             Ok(true)
@@ -607,14 +609,14 @@ fn play(mut loader: Loader, kind: &Kind, format: Format, whole: bool, sound: &Ar
     lock(&shared.status).last = Instant::now();
     if !live {
         // Not until picture and sound are ready: otherwise one starts ahead of the other.
-        pipeline.0.set_state(gst::State::Paused).context("no arranca")?;
+        pipeline.0.set_state(gst::State::Paused).context(tr("no arranca", "it does not start"))?;
         while !shared.stopped() && lock(&shared.status).last.elapsed() < RESTART && pipeline.0.state(gst::ClockTime::from_mseconds(100)).0 == Ok(gst::StateChangeSuccess::Async) {}
     }
     // If something has failed, the bus says it better.
     let started = pipeline.0.set_state(gst::State::Playing);
     let bus = pipeline.0.bus().context("sin bus")?;
     if started.is_err() && !bus.have_pending() {
-        anyhow::bail!("no arranca");
+        anyhow::bail!(tr("no arranca", "it does not start"));
     }
     // It keeps saying that there is no signal, and finds it by itself when it comes.
     let waits = matches!(kind, Kind::Capture { device } if decklink::is_card(device));
@@ -624,10 +626,10 @@ fn play(mut loader: Loader, kind: &Kind, format: Format, whole: bool, sound: &Ar
                 gst::MessageView::Error(e) => anyhow::bail!("{}", e.error()),
                 _ if matches!(kind, Kind::Video { .. }) => {
                     // The last frame stays while it goes back to the beginning.
-                    pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).context("el vídeo no se puede repetir")?;
+                    pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).context(tr("el vídeo no se puede repetir", "the video cannot be looped"))?;
                     lock(&shared.status).last = Instant::now();
                 }
-                _ => anyhow::bail!("la señal ha terminado"),
+                _ => anyhow::bail!(tr("la señal ha terminado", "the signal has ended")),
             }
         }
         let quiet = lock(&shared.status).last.elapsed();
@@ -635,11 +637,11 @@ fn play(mut loader: Loader, kind: &Kind, format: Format, whole: bool, sound: &Ar
             let mut s = lock(&shared.status);
             if s.signal == Signal::Ok || (waits && s.signal == Signal::Connecting) {
                 s.signal = Signal::Lost;
-                s.info = "sin señal".into();
+                s.info = tr("sin señal", "no signal").into();
             }
         }
         // Opening a network stream takes its time.
-        anyhow::ensure!(waits || quiet < RESTART * if matches!(kind, Kind::Stream { .. } | Kind::Ndi { .. }) { 3 } else { 1 }, "sin imagen");
+        anyhow::ensure!(waits || quiet < RESTART * if matches!(kind, Kind::Stream { .. } | Kind::Ndi { .. }) { 3 } else { 1 }, tr("sin imagen", "no picture"));
     }
     Ok(())
 }

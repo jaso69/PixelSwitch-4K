@@ -1,6 +1,8 @@
 //! PDF pages as pictures. They are drawn by Poppler's own programs and not in here: a broken
 //! document takes them down, and not the mixer.
 
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -31,7 +33,7 @@ fn changed(path: &str) -> Option<SystemTime> {
 fn ask(command: &mut Command, stop: &dyn Fn() -> bool) -> anyhow::Result<Option<Vec<u8>>> {
     let name = command.get_program().to_string_lossy().into_owned();
     // Numbers with a point, and messages that can be recognised.
-    let mut child = command.env("LC_ALL", "C").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("falta el programa «{name}» (paquete poppler-utils)"))?;
+    let mut child = command.env("LC_ALL", "C").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| t!("falta el programa «{name}» (paquete poppler-utils)", "the program “{name}” is missing (package poppler-utils)"))?;
     let (mut out, mut err) = (child.stdout.take().context("sin salida")?, child.stderr.take().context("sin salida")?);
     let out = std::thread::spawn(move || {
         let mut data = Vec::new();
@@ -58,14 +60,14 @@ fn ask(command: &mut Command, stop: &dyn Fn() -> bool) -> anyhow::Result<Option<
     };
     let (out, err) = (out.join(), err.join().unwrap_or_default());
     let Some(status) = status else {
-        ensure!(stop(), "la página tarda demasiado");
+        ensure!(stop(), tr("la página tarda demasiado", "the page is taking too long"));
         return Ok(None);
     };
     if !status.success() {
         if err.contains("Incorrect password") {
-            bail!("el PDF pide contraseña: guarda una copia sin ella");
+            bail!(tr("el PDF pide contraseña: guarda una copia sin ella", "the PDF asks for a password: save a copy without it"));
         }
-        bail!("el PDF no se puede leer: {}", err.lines().next().unwrap_or("está dañado"));
+        bail!(t!("el PDF no se puede leer: {}", "the PDF cannot be read: {}", err.lines().next().unwrap_or(tr("está dañado", "it is damaged"))));
     }
     Ok(Some(out.ok().context("sin salida")??))
 }
@@ -115,11 +117,11 @@ fn ppm(raw: &[u8]) -> Option<Page> {
 
 impl Pdf {
     pub fn open(path: &str, stop: &dyn Fn() -> bool) -> anyhow::Result<Option<Pdf>> {
-        ensure!(path.starts_with('/'), "la ruta tiene que ser completa");
-        ensure!(std::path::Path::new(path).is_file(), "no se encuentra el fichero");
+        ensure!(path.starts_with('/'), tr("la ruta tiene que ser completa", "it has to be a full path"));
+        ensure!(std::path::Path::new(path).is_file(), tr("no se encuentra el fichero", "the file cannot be found"));
         let changed = changed(path);
         let Some(text) = ask(Command::new("pdfinfo").arg(path), stop)? else { return Ok(None) };
-        let pages = field(&String::from_utf8_lossy(&text), |t| t == "Pages").and_then(|p| p.parse().ok()).filter(|p| *p > 0).context("el PDF no tiene páginas")?;
+        let pages = field(&String::from_utf8_lossy(&text), |t| t == "Pages").and_then(|p| p.parse().ok()).filter(|p| *p > 0).context(tr("el PDF no tiene páginas", "the PDF has no pages"))?;
         Ok(Some(Pdf { path: path.into(), pages, changed }))
     }
 
@@ -133,7 +135,7 @@ impl Pdf {
     pub fn draw(&self, n: usize, room: (u32, u32), stop: &dyn Fn() -> bool) -> anyhow::Result<Option<Page>> {
         let n = n.to_string();
         let Some(text) = ask(Command::new("pdfinfo").args(["-f", &n, "-l", &n]).arg(&self.path), stop)? else { return Ok(None) };
-        let (size, lying) = shape(&String::from_utf8_lossy(&text)).context("página sin tamaño")?;
+        let (size, lying) = shape(&String::from_utf8_lossy(&text)).context(tr("página sin tamaño", "page with no size"))?;
         let (w, h) = fit(size, room);
         // It wants them as they are before turning the page.
         let (x, y) = if lying { (h, w) } else { (w, h) };
@@ -141,7 +143,7 @@ impl Pdf {
         let mut draw = Command::new("pdftoppm");
         draw.args(["-q", "-cropbox", "-f", &n, "-l", &n, "-scale-to-x", &x.to_string(), "-scale-to-y", &y.to_string()]).arg(&self.path);
         let Some(raw) = ask(&mut draw, stop)? else { return Ok(None) };
-        Ok(Some(ppm(&raw).context("la página no se puede dibujar")?))
+        Ok(Some(ppm(&raw).context(tr("la página no se puede dibujar", "the page cannot be drawn"))?))
     }
 }
 

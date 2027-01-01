@@ -1,6 +1,8 @@
 //! The band at the top: the pages, what is recording and broadcasting, and how it all goes.
 
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, Role};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Signal, State};
 
 use crate::{App, Drawer, PAGES, Page, sound, take, theme};
@@ -15,10 +17,10 @@ fn light(page: Page, s: &State) -> Option<(Color32, &'static str)> {
     let drawer = match page {
         Page::Pip => Drawer::Pip,
         Page::Titles => Drawer::Titles,
-        Page::Inputs => return s.inputs.iter().any(|i| i.signal == Signal::Lost).then_some((theme::WARN, "Hay entradas sin señal")),
+        Page::Inputs => return s.inputs.iter().any(|i| i.signal == Signal::Lost).then_some((theme::WARN, tr("Hay entradas sin señal", "Some inputs have no signal"))),
         _ => return None,
     };
-    drawer.light(s).map(|c| (c, if c == theme::RED { "Hay algo en el aire" } else { "Hay algo en el previo" }))
+    drawer.light(s).map(|c| (c, if c == theme::RED { tr("Hay algo en el aire", "Something is on air") } else { tr("Hay algo en el previo", "Something is in the preview") }))
 }
 
 fn shade(painter: &Painter, rect: Rect, top: Color32, bottom: Color32) {
@@ -155,14 +157,15 @@ fn display(ui: &mut Ui, s: &State, meters: &sound::Meters, meter: f32) {
 
     let numbers = Rect::from_min_max(Pos2::new(split, rect.top()), rect.max);
     let slow = s.stats.lost_now > 0 || (s.stats.fps < s.format.rate() * 0.98 && s.stats.fps > 0.0);
-    let lost = format!("{} perdidos", s.stats.lost_now);
+    let lost = t!("{} perdidos", "{} lost", s.stats.lost_now);
     let below = if s.stats.lost_now > 0 { lost.clone() } else { format!("{}×{}", s.format.width, s.format.height) };
     let x = numbers.center().x;
     let painter = ui.painter_at(numbers);
     painter.text(Pos2::new(x, rect.top() + 14.0), Align2::CENTER_CENTER, format!("{:.1} fps", s.stats.fps), FontId::proportional(15.0), if slow { theme::WARN } else { theme::TEXT });
     painter.text(Pos2::new(x, rect.top() + 29.0), Align2::CENTER_CENTER, below, FontId::proportional(11.0), if slow { theme::WARN } else { theme::MUTED });
-    ui.interact(numbers, ui.scope_id().with("fotogramas"), Sense::hover()).on_hover_text(format!(
+    ui.interact(numbers, ui.scope_id().with("fotogramas"), Sense::hover()).on_hover_text(t!(
         "{}\n{lost} en el último minuto, {} desde que se abrió la mesa\n{}\n{} ms por fotograma, {} el peor",
+        "{}\n{lost} in the last minute, {} since the mixer was opened\n{}\n{} ms per frame, {} at worst",
         s.format, s.stats.lost, s.stats.gpu, s.stats.frame_ms, s.stats.worst_ms
     ));
 }
@@ -192,18 +195,28 @@ impl App {
         ui.add_space(10.0);
         // In the narrowest windows, for the lights to fit.
         let tight = inside.width() < 1240.0;
-        for (name, page) in PAGES {
+        for page in PAGES {
             // Mixing, what goes over the picture, what is connected, and the rest.
             if matches!(page, Page::Pip | Page::Inputs | Page::Take) {
                 let (gap, _) = ui.allocate_exact_size(Vec2::new(9.0, HEIGHT), Sense::hover());
                 ui.painter().vline(gap.center().x, gap.y_range().shrink(15.0), Stroke::new(1.0, theme::LINE));
             }
             let light = self.state.as_ref().and_then(|s| light(page, s));
-            if tab(ui, name, page, self.page == page, light, tight).clicked() {
+            if tab(ui, page.name(), page, self.page == page, light, tight).clicked() {
                 self.go(page);
             }
         }
-        ui.add_space(10.0);
+        // Short, there is no room to spare: whole, with the mouse over it.
+        ui.add_space(if tight { 2.0 } else { 6.0 });
+        let other = egui::Button::new(RichText::new(tr("EN", "ES")).size(13.0).color(theme::MUTED)).frame(false);
+        if ui.add(other).on_hover_text(tr("English", "Español")).clicked() {
+            let english = !pixelswitch_proto::idioma::english();
+            crate::language::choose(english);
+            if self.here() {
+                self.send(pixelswitch_proto::Command::Language { english });
+            }
+        }
+        ui.add_space(8.0);
         // First what has to be always seen, and the message in what is left.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;

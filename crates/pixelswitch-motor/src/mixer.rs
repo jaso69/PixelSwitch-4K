@@ -1,5 +1,7 @@
 //! What is on air and what comes next: only the logic, without pictures.
 
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{AUXES, Bus, Effect, INPUTS, Logo, LogoState, MAX_MS, PIPS, Pip, PipState, TITLES, TITLE_CHARS, Title, TitleStyle, TitlesState};
 use serde::{Deserialize, Serialize};
 
@@ -44,7 +46,7 @@ impl Layer {
 
     fn ready(&mut self, on: bool) -> Result<(), String> {
         if on && self.config.source == 0 {
-            return Err("ese PiP está vacío: elige su imagen en «PiP y croma»".into());
+            return Err(tr("ese PiP está vacío: elige su imagen en «PiP y croma»", "that PiP is empty: choose its picture in “PiP and chroma”").into());
         }
         if on {
             self.going = false;
@@ -93,7 +95,7 @@ pub struct Titles {
 
 impl Titles {
     fn number(&self, n: Option<usize>) -> Result<Option<Title>, String> {
-        n.map(|n| n.checked_sub(1).and_then(|i| self.list.get(i)).cloned().ok_or_else(|| format!("no existe el rótulo {n}"))).transpose()
+        n.map(|n| n.checked_sub(1).and_then(|i| self.list.get(i)).cloned().ok_or_else(|| t!("no existe el rótulo {n}", "there is no title {n}"))).transpose()
     }
 
     pub fn put(&mut self, n: Option<usize>) -> Result<(), String> {
@@ -109,7 +111,7 @@ impl Titles {
 
     pub fn set(&mut self, mut list: Vec<Title>) -> Result<(), String> {
         if list.len() > TITLES {
-            return Err(format!("caben {TITLES} rótulos como mucho"));
+            return Err(t!("caben {TITLES} rótulos como mucho", "there is room for {TITLES} titles at most"));
         }
         for t in &mut list {
             for text in [&mut t.name, &mut t.role] {
@@ -234,7 +236,7 @@ fn first(i: usize) -> Layer {
 }
 
 fn input(n: usize) -> Result<usize, String> {
-    if (1..=INPUTS).contains(&n) { Ok(n) } else { Err(format!("no existe la entrada {n}")) }
+    if (1..=INPUTS).contains(&n) { Ok(n) } else { Err(t!("no existe la entrada {n}", "there is no input {n}")) }
 }
 
 impl Mixer {
@@ -264,7 +266,7 @@ impl Mixer {
     }
 
     pub fn pip(&mut self, n: usize) -> Result<&mut Layer, String> {
-        n.checked_sub(1).and_then(|i| self.pips.get_mut(i)).ok_or_else(|| format!("no existe el PiP {n}"))
+        n.checked_sub(1).and_then(|i| self.pips.get_mut(i)).ok_or_else(|| t!("no existe el PiP {n}", "there is no PiP {n}"))
     }
 
     pub fn remove_pip(&mut self, n: usize) -> Result<(), String> {
@@ -277,17 +279,17 @@ impl Mixer {
     pub fn swap_pip(&mut self, n: usize) -> Result<(), String> {
         self.idle()?;
         if self.swapping.as_ref().is_some_and(|s| s.pip + 1 != n) {
-            return Err("el otro PiP todavía se está invirtiendo".into());
+            return Err(tr("el otro PiP todavía se está invirtiendo", "the other PiP is still swapping").into());
         }
         let (program, ms) = (self.program, self.ms);
         let position = self.swapping.as_ref().map_or(0.0, |s| 1.0 - s.position);
         let p = self.pip(n)?;
         if !p.on {
-            return Err("ese PiP no está en el aire: ponlo antes de invertirlo".into());
+            return Err(tr("ese PiP no está en el aire: ponlo antes de invertirlo", "that PiP is not on air: put it on air before swapping it").into());
         }
         // The cloth would be seen whole, and the other one would lose that color.
         if p.config.key.on {
-            return Err("ese PiP lleva croma y no se puede invertir: se vería la tela".into());
+            return Err(tr("ese PiP lleva croma y no se puede invertir: se vería la tela", "that PiP has chroma key and cannot be swapped: the backdrop would show").into());
         }
         let source = std::mem::replace(&mut p.config.source, program);
         self.program = source;
@@ -346,7 +348,7 @@ impl Mixer {
     /// Both pictures are on air in the middle of a transition: changing either would be
     /// seen as a jump.
     pub fn idle(&self) -> Result<(), String> {
-        if self.position > 0.0 || self.running { Err("hay una transición a medias: termínala con AUTO, CUT o la palanca".into()) } else { Ok(()) }
+        if self.position > 0.0 || self.running { Err(tr("hay una transición a medias: termínala con AUTO, CUT o la palanca", "there is a transition halfway: finish it with AUTO, CUT or the T-bar").into()) } else { Ok(()) }
     }
 
     pub fn cut(&mut self) {
@@ -361,10 +363,10 @@ impl Mixer {
 
     pub fn tbar(&mut self, position: f32) -> Result<(), String> {
         if !position.is_finite() {
-            return Err("posición de la palanca no válida".into());
+            return Err(tr("posición de la palanca no válida", "invalid T-bar position").into());
         }
         if self.swapping.is_some() && position > 0.0 {
-            return Err("el PiP todavía se está invirtiendo".into());
+            return Err(tr("el PiP todavía se está invirtiendo", "the PiP is still swapping").into());
         }
         self.running = false;
         self.position = position.clamp(0.0, 1.0);
@@ -389,15 +391,15 @@ impl Mixer {
 
     pub fn set_aux(&mut self, n: usize, source: Bus) -> Result<(), String> {
         if matches!(source, Bus::Aux(_) | Bus::Sent) {
-            return Err("un auxiliar no puede tomar la señal de otro".into());
+            return Err(tr("un auxiliar no puede tomar la señal de otro", "an auxiliary cannot take another one's signal").into());
         }
-        *n.checked_sub(1).and_then(|i| self.aux.get_mut(i)).ok_or_else(|| format!("no existe el auxiliar {n}"))? = source;
+        *n.checked_sub(1).and_then(|i| self.aux.get_mut(i)).ok_or_else(|| t!("no existe el auxiliar {n}", "there is no auxiliary {n}"))? = source;
         Ok(())
     }
 
     pub fn send_aux(&mut self, n: usize) -> Result<(), String> {
         if !(1..=AUXES).contains(&n) {
-            return Err(format!("no existe el auxiliar {n}"));
+            return Err(t!("no existe el auxiliar {n}", "there is no auxiliary {n}"));
         }
         self.sent = n;
         Ok(())

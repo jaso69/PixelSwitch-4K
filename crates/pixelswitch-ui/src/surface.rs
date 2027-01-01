@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{AUXES, AudioChannel, AudioMode, CHANNELS, Command, Effect, INPUTS, Kind, PIPS, Signal, State};
 use serde::{Deserialize, Serialize};
 
@@ -88,32 +90,32 @@ impl Action {
 
     pub fn label(self) -> String {
         match self {
-            Action::Nothing => "Nada".into(),
-            Action::Page => "Más teclas".into(),
-            Action::Preview(n) => format!("Previo: entrada {n}"),
-            Action::Program(n) => format!("Programa: entrada {n}"),
-            Action::Aux(n) => format!("Enviar AUX {n}"),
+            Action::Nothing => tr("Nada", "Nothing").into(),
+            Action::Page => tr("Más teclas", "More keys").into(),
+            Action::Preview(n) => t!("Previo: entrada {n}", "Preview: input {n}"),
+            Action::Program(n) => t!("Programa: entrada {n}", "Program: input {n}"),
+            Action::Aux(n) => t!("Enviar AUX {n}", "Send AUX {n}"),
             Action::Cut => "CUT".into(),
             Action::Auto => "AUTO".into(),
-            Action::Tbar => "Palanca de transición".into(),
-            Action::Ftb => "Fundido a negro".into(),
-            Action::Effect(e) => format!("Transición: {}", e.label()),
-            Action::Pip(n) => format!("PiP {n} al aire"),
-            Action::PipPreview(n) => format!("PiP {n} en previo"),
-            Action::PipSwap(n) => format!("PiP {n}: invertir con programa"),
-            Action::TitleAir => "Rótulo al aire".into(),
-            Action::TitlePrevious => "Rótulo anterior".into(),
-            Action::TitleNext => "Rótulo siguiente".into(),
-            Action::PdfPrevious => "PDF: página anterior".into(),
-            Action::PdfNext => "PDF: página siguiente".into(),
-            Action::Logo => "Logotipo".into(),
+            Action::Tbar => tr("Palanca de transición", "T-bar").into(),
+            Action::Ftb => tr("Fundido a negro", "Fade to black").into(),
+            Action::Effect(e) => t!("Transición: {}", "Transition: {}", e.label()),
+            Action::Pip(n) => t!("PiP {n} al aire", "PiP {n} on air"),
+            Action::PipPreview(n) => t!("PiP {n} en previo", "PiP {n} in preview"),
+            Action::PipSwap(n) => t!("PiP {n}: invertir con programa", "PiP {n}: swap with program"),
+            Action::TitleAir => tr("Rótulo al aire", "Title on air").into(),
+            Action::TitlePrevious => tr("Rótulo anterior", "Previous title").into(),
+            Action::TitleNext => tr("Rótulo siguiente", "Next title").into(),
+            Action::PdfPrevious => tr("PDF: página anterior", "PDF: previous page").into(),
+            Action::PdfNext => tr("PDF: página siguiente", "PDF: next page").into(),
+            Action::Logo => tr("Logotipo", "Logo").into(),
             Action::Scene(n) => format!("Preset {n}"),
-            Action::Record => "Grabar (mantener 1 s)".into(),
-            Action::Stream => "Emitir (mantener 1 s)".into(),
-            Action::Gain(n) => format!("Volumen: {}", channel_name(n)),
-            Action::Mute(n) => format!("Silencio: {}", channel_name(n)),
-            Action::Master => "Volumen general".into(),
-            Action::MuteAll => "Silencio general".into(),
+            Action::Record => tr("Grabar (mantener 1 s)", "Record (hold 1 s)").into(),
+            Action::Stream => tr("Emitir (mantener 1 s)", "Stream (hold 1 s)").into(),
+            Action::Gain(n) => t!("Volumen: {}", "Volume: {}", channel_name(n)),
+            Action::Mute(n) => t!("Silencio: {}", "Mute: {}", channel_name(n)),
+            Action::Master => tr("Volumen general", "Main volume").into(),
+            Action::MuteAll => tr("Silencio general", "Main mute").into(),
         }
     }
 
@@ -128,7 +130,7 @@ impl Action {
 }
 
 fn channel_name(n: usize) -> String {
-    if n <= INPUTS { format!("entrada {n}") } else { format!("extra {}", n - INPUTS) }
+    if n <= INPUTS { t!("entrada {n}", "input {n}") } else { format!("extra {}", n - INPUTS) }
 }
 
 /// The keys of a Stream Deck as it comes, by pages.
@@ -198,21 +200,21 @@ fn config_path() -> Option<PathBuf> {
 }
 
 fn load() -> anyhow::Result<Config> {
-    let path = config_path().context("no hay carpeta personal")?;
+    let path = config_path().context(tr("no hay carpeta personal", "there is no home folder"))?;
     match std::fs::read(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e.into()),
         Ok(t) => serde_json::from_slice(&t).or_else(|e| {
             // Set aside: saving would lose it.
             std::fs::rename(&path, path.with_extension("json.roto"))?;
-            Err(e).with_context(|| format!("{} no se entiende: apartado como mandos.json.roto", path.display()))
+            Err(e).with_context(|| t!("{} no se entiende: apartado como mandos.json.roto", "{} cannot be understood: set aside as mandos.json.roto", path.display()))
         }),
     }
 }
 
 fn save(c: &Config) -> anyhow::Result<()> {
-    let path = config_path().context("no hay carpeta personal")?;
-    std::fs::create_dir_all(path.parent().context("sin carpeta")?)?;
+    let path = config_path().context(tr("no hay carpeta personal", "there is no home folder"))?;
+    std::fs::create_dir_all(path.parent().context(tr("sin carpeta", "no folder"))?)?;
     let new = path.with_extension("json.nuevo");
     std::fs::write(&new, serde_json::to_vec_pretty(c)?)?;
     std::fs::rename(new, path)?;
@@ -483,45 +485,45 @@ impl Hub {
         let when = |on: bool, color| if on { color } else { DARK };
         match action {
             Action::Nothing => Face::default(),
-            Action::Page => face("Más", "", BLUE.map(|v| v / 2)),
+            Action::Page => face(tr("Más", "More"), "", BLUE.map(|v| v / 2)),
             Action::Preview(n) | Action::Program(n) => {
                 let Some(i) = s.inputs.get(n.wrapping_sub(1)) else { return face("", "", DIM) };
-                let name = if i.signal == Signal::Lost { "SIN SEÑAL" } else { &i.config.name };
+                let name = if i.signal == Signal::Lost { tr("SIN SEÑAL", "NO SIGNAL") } else { &i.config.name };
                 let (on, color) = if matches!(action, Action::Program(_)) { (s.program == n, RED) } else { (s.preview == n, if s.position > 0.0 { RED } else { GREEN }) };
                 let empty = i.config.source == Kind::None;
-                face(&n.to_string(), if name.is_empty() && !empty { "Entrada" } else { name }, if on { color } else if empty { DIM } else { DARK })
+                face(&n.to_string(), if name.is_empty() && !empty { tr("Entrada", "Input") } else { name }, if on { color } else if empty { DIM } else { DARK })
             }
             Action::Aux(n) => s.aux.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |b| face(&format!("AUX {n}"), &crate::setup::bus_name(*b, s), when(s.sent == n, RED))),
             Action::Cut => face("CUT", "", DARK),
             Action::Auto => face("AUTO", "", when(s.running, RED)),
-            Action::Tbar => face("Palanca", "", when(s.position > 0.0, RED)),
-            Action::Ftb => face("NEGRO", if s.ftb { "volver" } else { "" }, when(s.ftb || s.ftb_level > 0.0, RED)),
+            Action::Tbar => face(tr("Palanca", "T-bar"), "", when(s.position > 0.0, RED)),
+            Action::Ftb => face(tr("NEGRO", "BLACK"), if s.ftb { tr("volver", "return") } else { "" }, when(s.ftb || s.ftb_level > 0.0, RED)),
             Action::Effect(e) => face("Trans.", e.label(), when(s.effect == e, BLUE)),
             Action::Pip(n) | Action::PipPreview(n) => {
                 let Some(p) = s.pips.get(n.wrapping_sub(1)) else { return face("", "", DIM) };
                 if p.config.source == 0 {
-                    return face(&format!("PiP {n}"), "vacío", DIM);
+                    return face(&format!("PiP {n}"), tr("vacío", "empty"), DIM);
                 }
                 let name = s.inputs.get(p.config.source - 1).map(|i| i.config.name.as_str()).unwrap_or_default();
-                if matches!(action, Action::Pip(_)) { face(&format!("PiP {n}"), name, when(p.on || p.level > 0.0, RED)) } else { face(&format!("PiP {n}"), "previo", when(p.preview, GREEN)) }
+                if matches!(action, Action::Pip(_)) { face(&format!("PiP {n}"), name, when(p.on || p.level > 0.0, RED)) } else { face(&format!("PiP {n}"), tr("previo", "preview"), when(p.preview, GREEN)) }
             }
             Action::PipSwap(n) => {
                 let ready = s.pips.get(n.wrapping_sub(1)).is_some_and(|p| p.on && !p.config.key.on);
-                face(&format!("PiP {n}"), "invertir", if ready { DARK } else { DIM })
+                face(&format!("PiP {n}"), tr("invertir", "swap"), if ready { DARK } else { DIM })
             }
             Action::TitleAir => match s.titles.list.get(self.title) {
-                None => face("Rótulo", "", DIM),
-                Some(t) => face("Rótulo", if t.name.is_empty() { &t.role } else { &t.name }, when(s.titles.air.as_ref() == Some(t), RED)),
+                None => face(tr("Rótulo", "Title"), "", DIM),
+                Some(t) => face(tr("Rótulo", "Title"), if t.name.is_empty() { &t.role } else { &t.name }, when(s.titles.air.as_ref() == Some(t), RED)),
             },
-            Action::TitlePrevious => face("Rótulo", "anterior", DARK),
-            Action::TitleNext => face("Rótulo", "siguiente", DARK),
+            Action::TitlePrevious => face(tr("Rótulo", "Title"), tr("anterior", "previous"), DARK),
+            Action::TitleNext => face(tr("Rótulo", "Title"), tr("siguiente", "next"), DARK),
             Action::PdfPrevious | Action::PdfNext => {
                 let next = action == Action::PdfNext;
-                let name = if next { "Pág. +" } else { "Pág. -" };
+                let name = if next { tr("Pág. +", "Page +") } else { tr("Pág. -", "Page -") };
                 match s.document().and_then(|n| crate::pages::at(s, n)) {
                     None => face(name, "", DIM),
                     // At the end there is nowhere to go.
-                    Some((page, pages)) => face(name, &format!("{page} de {pages}"), if page == if next { pages } else { 1 } { DIM } else { DARK }),
+                    Some((page, pages)) => face(name, &t!("{page} de {pages}", "{page} of {pages}"), if page == if next { pages } else { 1 } { DIM } else { DARK }),
                 }
             }
             Action::Logo => face("Logo", "", if s.logo.config.path.is_none() { DIM } else { when(s.logo.on || s.logo.level > 0.0, RED) }),
@@ -530,14 +532,14 @@ impl Hub {
                 Some(m) => face(&format!("E{n}"), &m.name, DARK),
             },
             Action::Record | Action::Stream => {
-                let (name, t) = if action == Action::Record { ("REC", &s.record) } else { ("EMITIR", &s.stream) };
+                let (name, t) = if action == Action::Record { ("REC", &s.record) } else { (tr("EMITIR", "STREAM"), &s.stream) };
                 let clock = format!("{}:{:02}:{:02}", t.seconds / 3600, t.seconds / 60 % 60, t.seconds % 60);
-                face(name, if t.trouble.is_some() { "FALLO" } else if t.on { &clock } else { "mantener" }, when(t.on, RED))
+                face(name, if t.trouble.is_some() { tr("FALLO", "FAILED") } else if t.on { &clock } else { tr("mantener", "hold") }, when(t.on, RED))
             }
             Action::Gain(n) => s.audio.channels.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |c| face(&self.channel(n), &decibels(c.gain_db), DARK)),
-            Action::Mute(n) => s.audio.channels.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |c| face(&self.channel(n), if c.mode == AudioMode::Off { "SIN SONIDO" } else { "suena" }, when(c.mode == AudioMode::Off, RED))),
-            Action::Master => face("General", &decibels(s.audio.master_db), when(s.audio.mute, RED)),
-            Action::MuteAll => face("Sonido", if s.audio.mute { "SILENCIO" } else { "suena" }, when(s.audio.mute, RED)),
+            Action::Mute(n) => s.audio.channels.get(n.wrapping_sub(1)).map_or(face("", "", DIM), |c| face(&self.channel(n), if c.mode == AudioMode::Off { tr("SIN SONIDO", "MUTED") } else { tr("suena", "on") }, when(c.mode == AudioMode::Off, RED))),
+            Action::Master => face(tr("General", "Main"), &decibels(s.audio.master_db), when(s.audio.mute, RED)),
+            Action::MuteAll => face(tr("Sonido", "Sound"), if s.audio.mute { tr("SILENCIO", "MUTE") } else { tr("suena", "on") }, when(s.audio.mute, RED)),
         }
     }
 
@@ -548,7 +550,7 @@ impl Hub {
 }
 
 fn decibels(db: f32) -> String {
-    if db <= pixelswitch_proto::SILENCE_DB { "cerrado".into() } else { format!("{db:+.1} dB") }
+    if db <= pixelswitch_proto::SILENCE_DB { tr("cerrado", "off").into() } else { format!("{db:+.1} dB") }
 }
 
 struct Deck {
@@ -648,7 +650,7 @@ fn run(tx: &Sender<In>, rx: &Receiver<In>, order: Order, status: &Mutex<Status>,
                         config = c;
                         told.clear();
                         let mut s = status.lock().unwrap();
-                        s.trouble = save(&config).err().map(|e| format!("no se pueden guardar los mandos: {e:#}"));
+                        s.trouble = save(&config).err().map(|e| t!("no se pueden guardar los mandos: {e:#}", "the controllers cannot be saved: {e:#}"));
                         s.config = config.clone();
                     }
                 }
@@ -759,7 +761,7 @@ pub fn alone(addr: String) -> anyhow::Result<()> {
     let (tx, rx) = channel();
     let link = crate::net::Link::start(addr, None, tx.clone());
     let s = start(tx, rx, link.order(), Box::new(|| {}));
-    println!("Mandos en marcha. Para terminar: Ctrl+C");
+    println!("{}", tr("Mandos en marcha. Para terminar: Ctrl+C", "Controllers running. To finish: Ctrl+C"));
     let mut before = String::new();
     loop {
         std::thread::sleep(Duration::from_millis(500));
@@ -768,13 +770,13 @@ pub fn alone(addr: String) -> anyhow::Result<()> {
             let s = s.status.lock().unwrap();
             let mut all: Vec<String> = s.decks.iter().map(|d| d.info.name.clone()).chain(s.ports.iter().cloned()).collect();
             if s.busy {
-                all.push("los lleva otro PixelSwitch de este equipo".into());
+                all.push(tr("los lleva otro PixelSwitch de este equipo", "another PixelSwitch on this computer is using them").into());
             }
             all.extend(s.trouble.clone());
-            if all.is_empty() { "ninguno conectado".into() } else { all.join(", ") }
+            if all.is_empty() { tr("ninguno conectado", "none connected").into() } else { all.join(", ") }
         };
         if now != before {
-            println!("Mandos: {now}");
+            println!("{}: {now}", tr("Mandos", "Controllers"));
             before = now;
         }
     }

@@ -1,6 +1,8 @@
 //! The sound page: a strip for each channel, the mix, and where it comes out.
 
 use eframe::egui::{self, Align2, Color32, ComboBox, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{AudioChannel, AudioMode, CHANNELS, Command, DELAY_MAX_MS, GAIN_MAX_DB, INPUTS, SILENCE_DB, SoundDevice, State};
 
 use crate::{App, theme};
@@ -65,7 +67,7 @@ pub fn small_meter(ui: &mut Ui, rect: Rect, meters: &Meters, mute: bool) {
             painter.rect_filled(lamp, 1.0, if place(db) > here { color(level_at(here)) } else { theme::KEY });
         }
     }
-    ui.interact(rect, ui.scope_id().with("vumetro"), Sense::hover()).on_hover_text(if mute { "Sonido general en silencio" } else { "Sonido general" });
+    ui.interact(rect, ui.scope_id().with("vumetro"), Sense::hover()).on_hover_text(if mute { tr("Sonido general en silencio", "Main sound muted") } else { tr("Sonido general", "Main sound") });
 }
 
 /// Some: moved to there. Double click: 0 dB.
@@ -121,21 +123,21 @@ fn strip(app: &mut App, ui: &mut Ui, s: &State, i: usize, height: f32) {
     let on_air = i + 1 == s.program || (i + 1 == s.preview && s.position > 0.0);
     let (title, name) = match input {
         Some(input) => ((i + 1).to_string(), input.config.name.clone()),
-        None => (format!("EXT {}", i + 1 - INPUTS), "micro, línea…".into()),
+        None => (format!("EXT {}", i + 1 - INPUTS), tr("micro, línea…", "mic, line…").into()),
     };
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(title).size(17.0).strong().color(if on_air { theme::ERROR } else { theme::TEXT }));
         ui.add(egui::Label::new(RichText::new(if name.is_empty() { "—" } else { &name }).small().color(theme::MUTED)).truncate());
     });
-    let modes: &[(AudioMode, &str, &str)] = if input.is_some() {
-        &[(AudioMode::Follow, "VÍDEO", "Suena cuando su entrada está en el aire"), (AudioMode::On, "SIEMPRE", "Suena siempre"), (AudioMode::Off, "NO", "No suena")]
+    let modes = if input.is_some() {
+        vec![(AudioMode::Follow, tr("VÍDEO", "VIDEO"), tr("Suena cuando su entrada está en el aire", "Heard when its input is on air")), (AudioMode::On, tr("SIEMPRE", "ALWAYS"), tr("Suena siempre", "Always heard")), (AudioMode::Off, tr("NO", "OFF"), tr("No suena", "Not heard"))]
     } else {
-        &[(AudioMode::On, "SÍ", "Suena"), (AudioMode::Off, "NO", "No suena")]
+        vec![(AudioMode::On, tr("SÍ", "ON"), tr("Suena", "Heard")), (AudioMode::Off, tr("NO", "OFF"), tr("No suena", "Not heard"))]
     };
     // In a channel without a picture, following it is being open.
     let mode = if input.is_none() && channel.mode == AudioMode::Follow { AudioMode::On } else { channel.mode };
     let width = ui.available_width();
-    for (m, text, help) in modes {
+    for (m, text, help) in &modes {
         let lit = match m {
             AudioMode::Off => theme::KEY.gamma_multiply(1.8),
             _ => theme::GREEN,
@@ -154,21 +156,21 @@ fn strip(app: &mut App, ui: &mut Ui, s: &State, i: usize, height: f32) {
     }
     decibels(ui, new.gain_db);
     let mut delay = channel.delay_ms;
-    if ui.add_sized([width, 24.0], egui::DragValue::new(&mut delay).range(0..=DELAY_MAX_MS).suffix(" ms")).on_hover_text("Retardo, para que vaya con la imagen").changed() {
+    if ui.add_sized([width, 24.0], egui::DragValue::new(&mut delay).range(0..=DELAY_MAX_MS).suffix(" ms")).on_hover_text(tr("Retardo, para que vaya con la imagen", "Delay, to match the picture")).changed() {
         new.delay_ms = delay;
     }
-    let own = if input.is_some() { "Propio" } else { "Ninguno" };
+    let own = if input.is_some() { tr("Propio", "Own") } else { tr("Ninguno", "None") };
     let shown = channel.device.as_deref().map_or_else(|| own.to_string(), |d| device_name(&app.sound_inputs, d));
     let trouble = channel.device.as_ref().and_then(|d| s.audio_trouble.get(d));
     let shown_text = RichText::new(&shown).size(12.0).color(if trouble.is_some() { theme::ERROR } else { theme::TEXT });
-    let hover = trouble.map_or_else(|| format!("De dónde viene el sonido: {shown}"), |t| format!("{shown}\n{t}"));
+    let hover = trouble.map_or_else(|| t!("De dónde viene el sonido: {shown}", "Where the sound comes from: {shown}"), |t| format!("{shown}\n{t}"));
     ComboBox::from_id_salt(("sonido", i))
         .width(width - 8.0)
         .truncate()
         .selected_text(shown_text)
         .show_ui(ui, |ui| {
             ui.set_min_width(320.0);
-            ui.selectable_value(&mut new.device, None, if input.is_some() { "Propio: el que viene con la imagen" } else { own });
+            ui.selectable_value(&mut new.device, None, if input.is_some() { tr("Propio: el que viene con la imagen", "Own: the one that comes with the picture") } else { own });
             for d in &app.sound_inputs {
                 ui.selectable_value(&mut new.device, Some(d.id.clone()), &d.name);
             }
@@ -203,11 +205,11 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         }
         card(ui, &mut |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("GENERAL").size(17.0).strong());
-                ui.label(RichText::new("todo").small().color(theme::MUTED));
+                ui.label(RichText::new(tr("GENERAL", "MAIN")).size(17.0).strong());
+                ui.label(RichText::new(tr("todo", "everything")).small().color(theme::MUTED));
             });
             let w = ui.available_width();
-            if ui.add_sized([w, 24.0], egui::Button::new(RichText::new("SILENCIO").size(12.0)).fill(if s.audio.mute { theme::RED } else { theme::BG })).clicked() {
+            if ui.add_sized([w, 24.0], egui::Button::new(RichText::new(tr("SILENCIO", "MUTE")).size(12.0)).fill(if s.audio.mute { theme::RED } else { theme::BG })).clicked() {
                 app.send(Command::Master { gain_db: s.audio.master_db, mute: !s.audio.mute });
             }
             // To line up with the others.
@@ -220,21 +222,21 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.heading("Salida de sonido");
-        if ui.button("Buscar dispositivos").clicked() {
+        ui.heading(tr("Salida de sonido", "Sound output"));
+        if ui.button(tr("Buscar dispositivos", "Look for devices")).clicked() {
             app.send(Command::Scan);
         }
     });
-    ui.label(RichText::new("Las salidas NDI llevan siempre este sonido. El de un monitor HDMI es un dispositivo más de la lista.").small().color(theme::MUTED));
+    ui.label(RichText::new(tr("Las salidas NDI llevan siempre este sonido. El de un monitor HDMI es un dispositivo más de la lista.", "NDI outputs always carry this sound. An HDMI monitor's sound is one more device on the list.")).small().color(theme::MUTED));
     let mut all = app.sound_outputs.clone();
     // Chosen ones that are not there now.
     for id in &s.audio.outputs {
         if !all.iter().any(|d| &d.id == id) {
-            all.push(SoundDevice { id: id.clone(), name: format!("{id} (desconectado)") });
+            all.push(SoundDevice { id: id.clone(), name: t!("{id} (desconectado)", "{id} (disconnected)") });
         }
     }
     if all.is_empty() {
-        ui.colored_label(theme::WARN, "No se encuentra ninguno.");
+        ui.colored_label(theme::WARN, tr("No se encuentra ninguno.", "None found."));
     }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for d in all {

@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2};
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Command, FileEntry, FileKind, Folder, INPUTS, Kind, Logo, RecordConfig};
 
 use crate::{App, theme};
@@ -136,7 +138,7 @@ fn cell(ui: &mut Ui, e: &FileEntry, thumb: Option<&TextureHandle>) -> bool {
             }
         }
     }
-    let tag = match e.kind { FileKind::Video => "VÍDEO", FileKind::Pdf => "PDF", _ => "" };
+    let tag = match e.kind { FileKind::Video => tr("VÍDEO", "VIDEO"), FileKind::Pdf => "PDF", _ => "" };
     if !tag.is_empty() {
         let place = Rect::from_min_size(frame.min + Vec2::splat(3.0), Vec2::new(44.0, 16.0));
         painter.rect_filled(place, 3.0, Color32::from_black_alpha(170));
@@ -161,28 +163,28 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         ui.set_height(screen.y - 90.0);
         ui.horizontal(|ui| {
             ui.heading(match b.purpose {
-                Purpose::Input(i) if i < INPUTS => format!("Imagen, vídeo o PDF para la entrada {}", i + 1),
-                Purpose::Recordings => "Carpeta para las grabaciones".into(),
-                _ => "Imagen del logotipo".into(),
+                Purpose::Input(i) if i < INPUTS => t!("Imagen, vídeo o PDF para la entrada {}", "Image, video or PDF for input {}", i + 1),
+                Purpose::Recordings => tr("Carpeta para las grabaciones", "Folder for the recordings").into(),
+                _ => tr("Imagen del logotipo", "Logo image").into(),
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui.button("Cancelar").clicked();
-                let order = if b.by_name { "Por nombre" } else { "Recientes primero" };
-                if ui.button(order).on_hover_text("Cambiar el orden").clicked() {
+                close = ui.button(tr("Cancelar", "Cancel")).clicked();
+                let order = if b.by_name { tr("Por nombre", "By name") } else { tr("Recientes primero", "Newest first") };
+                if ui.button(order).on_hover_text(tr("Cambiar el orden", "Change the order")).clicked() {
                     b.by_name = !b.by_name;
                 }
-                ui.add(egui::TextEdit::singleline(&mut b.filter).hint_text("Filtrar por nombre").desired_width(180.0));
+                ui.add(egui::TextEdit::singleline(&mut b.filter).hint_text(tr("Filtrar por nombre", "Filter by name")).desired_width(180.0));
             });
         });
         let Some(l) = &b.listing else {
-            ui.centered_and_justified(|ui| ui.label("Mirando la carpeta…"));
+            ui.centered_and_justified(|ui| ui.label(tr("Mirando la carpeta…", "Reading the folder…")));
             return;
         };
         ui.horizontal(|ui| {
-            if ui.add_enabled(l.up.is_some(), egui::Button::new("Subir")).clicked() {
+            if ui.add_enabled(l.up.is_some(), egui::Button::new(tr("Subir", "Up"))).clicked() {
                 go = l.up.clone();
             }
-            if ui.button("Actualizar").clicked() {
+            if ui.button(tr("Actualizar", "Refresh")).clicked() {
                 go = Some(l.dir.clone());
             }
             ui.add(egui::Label::new(RichText::new(&l.dir).color(theme::MUTED)).truncate());
@@ -191,14 +193,14 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 let new = b.folder.trim();
                 let right = !new.contains('/') && !new.starts_with('.');
-                let label = if new.is_empty() { "Grabar en esta carpeta" } else { "Crearla y grabar en ella" };
+                let label = if new.is_empty() { tr("Grabar en esta carpeta", "Record to this folder") } else { tr("Crearla y grabar en ella", "Create it and record there") };
                 if ui.add_enabled(right && l.trouble.is_none(), egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(theme::BLUE)).clicked() {
                     let dir = l.dir.trim_end_matches('/');
                     done = Some(if new.is_empty() { l.dir.clone() } else { format!("{dir}/{new}") });
                 }
-                ui.add(egui::TextEdit::singleline(&mut b.folder).hint_text("o el nombre de una nueva, dentro de esta").desired_width(300.0).char_limit(80));
+                ui.add(egui::TextEdit::singleline(&mut b.folder).hint_text(tr("o el nombre de una nueva, dentro de esta", "or the name of a new one, inside this one")).desired_width(300.0).char_limit(80));
                 if !right {
-                    ui.colored_label(theme::WARN, "sin barras, y sin un punto al principio");
+                    ui.colored_label(theme::WARN, tr("sin barras, y sin un punto al principio", "no slashes, and no dot at the beginning"));
                 }
             });
         }
@@ -232,7 +234,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     shown.sort_by_key(|e| (e.kind != FileKind::Folder, e.name.to_lowercase()));
                 }
                 if shown.is_empty() {
-                    ui.colored_label(theme::MUTED, if b.purpose == Purpose::Recordings { "No tiene más carpetas dentro." } else if b.purpose == Purpose::Logo { "Aquí no hay imágenes." } else { "Aquí no hay imágenes, vídeos ni PDF." });
+                    ui.colored_label(theme::MUTED, if b.purpose == Purpose::Recordings { tr("No tiene más carpetas dentro.", "It has no folders inside.") } else if b.purpose == Purpose::Logo { tr("Aquí no hay imágenes.", "There are no images here.") } else { tr("Aquí no hay imágenes, vídeos ni PDF.", "There are no images, videos or PDFs here.") });
                 }
                 let gap = ui.spacing().item_spacing.x;
                 let columns = (((ui.available_width() - 14.0 + gap) / (CELL.x + gap)) as usize).max(1);

@@ -12,6 +12,8 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Bus, Format};
 use tracing::{info, warn};
 
@@ -25,7 +27,9 @@ const PREFIX: &str = "decklink:";
 /// Frames that wait for the card at most. It and the mixer have each their own clock: now
 /// and then one is repeated or left out.
 const WAITING: usize = 2;
-const BUSY: &str = "no se puede abrir: puede que la esté usando otra entrada, otra salida u otro programa";
+fn busy() -> &'static str {
+    tr("no se puede abrir: puede que la esté usando otra entrada, otra salida u otro programa", "cannot be opened: another input, another output or another program may be using it")
+}
 
 pub struct Card {
     id: i64,
@@ -79,7 +83,7 @@ pub fn cards() -> &'static [Card] {
 }
 
 fn card(path: &str) -> anyhow::Result<&'static Card> {
-    cards().iter().find(|c| c.path() == path).context("esa tarjeta DeckLink no está en este equipo, o le falta su controlador (Desktop Video)")
+    cards().iter().find(|c| c.path() == path).context(tr("esa tarjeta DeckLink no está en este equipo, o le falta su controlador (Desktop Video)", "that DeckLink card is not in this computer, or its driver (Desktop Video) is missing"))
 }
 
 /// What the plugin calls the mixer's format.
@@ -107,8 +111,8 @@ fn mode(format: Format) -> Option<String> {
 /// The part of an input's pipeline that is the card, up to `next`.
 pub fn source(path: &str, format: Format, pipeline: &gst::Pipeline, next: &gst::Element, sound: &Arc<Feed>) -> anyhow::Result<()> {
     let card = card(path)?;
-    anyhow::ensure!(card.input, "esa tarjeta no tiene entradas");
-    let mode = if card.detects { "auto".into() } else { mode(format).context("esa tarjeta no detecta la señal, y no recibe el formato de la mesa")? };
+    anyhow::ensure!(card.input, tr("esa tarjeta no tiene entradas", "that card has no inputs"));
+    let mode = if card.detects { "auto".into() } else { mode(format).context(tr("esa tarjeta no detecta la señal, y no recibe el formato de la mesa", "that card does not detect the signal, and cannot receive the mixer's format"))? };
     let src = gst::ElementFactory::make("decklinkvideosrc")
         .property("persistent-id", card.id)
         .property_from_str("mode", &mode)
@@ -120,7 +124,7 @@ pub fn source(path: &str, format: Format, pipeline: &gst::Pipeline, next: &gst::
     src.link(next)?;
     heard.link(&sound::receiver(pipeline.upcast_ref(), sound, Pace::Arrival)?)?;
     // Opened already, to say what happens if it cannot be.
-    src.set_state(gst::State::Ready).map_err(|_| anyhow::anyhow!(BUSY))?;
+    src.set_state(gst::State::Ready).map_err(|_| anyhow::anyhow!(busy()))?;
     Ok(())
 }
 
@@ -207,7 +211,7 @@ impl Line {
 fn transmit(card: &Card, format: Format, tap: &Tap, far: &Far, trouble: &Mutex<Option<String>>) -> anyhow::Result<()> {
     let fps = gst::Fraction::new(format.fps.0 as i32, format.fps.1 as i32);
     let wanted = gst::Caps::builder("video/x-raw").field("width", format.width as i32).field("height", format.height as i32).field("framerate", fps).field("interlace-mode", "progressive").build();
-    let mode = mode(format).filter(|_| card.modes.can_intersect(&wanted)).with_context(|| format!("no saca {}×{} a {:.2} fps, que es el formato de la mesa", format.width, format.height, format.rate()))?;
+    let mode = mode(format).filter(|_| card.modes.can_intersect(&wanted)).with_context(|| t!("no saca {}×{} a {:.2} fps, que es el formato de la mesa", "it cannot output {}×{} at {:.2} fps, which is the mixer's format", format.width, format.height, format.rate()))?;
     let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Uyvy, format.width, format.height)
         .fps(fps)
         .colorimetry(&"bt709".parse()?)
@@ -246,7 +250,7 @@ fn transmit(card: &Card, format: Format, tap: &Tap, far: &Far, trouble: &Mutex<O
     pipeline.0.add_many([src.upcast_ref(), &sink, heard.upcast_ref(), &convert, &speaker])?;
     src.link(&sink)?;
     gst::Element::link_many([heard.upcast_ref(), &convert, &speaker])?;
-    pipeline.0.set_state(gst::State::Playing).map_err(|_| anyhow::anyhow!(BUSY))?;
+    pipeline.0.set_state(gst::State::Playing).map_err(|_| anyhow::anyhow!(busy()))?;
     let blocks = tap.open();
     // It ends with the pipeline, which is who keeps the feed.
     let to = Arc::downgrade(&feed);

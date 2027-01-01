@@ -10,6 +10,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use pixelswitch_proto::idioma::tr;
+use pixelswitch_proto::t;
 use pixelswitch_proto::{Audio, Bus, Command, Device, Effect, Event, Format, INPUTS, InputConfig, InputState, Kind, MAX_MS, MEMORIES, MemoryInfo, NAME_CHARS, OutputState, RecordConfig, RemoteState, Signal, State, Stats, Title, multiview};
 use pixelswitch_proto::lock::Lock;
 use tracing::{error, warn};
@@ -601,12 +603,12 @@ impl Engine {
         let mut texts = Vec::new();
         for (bus, _) in multiview() {
             texts.push(match bus {
-                Bus::Program => format!("PROGRAMA{}", if m.ftb { " · A NEGRO" } else { "" }),
-                Bus::Preview => "PREVIO".into(),
+                Bus::Program => t!("PROGRAMA{}", "PROGRAM{}", if m.ftb { tr(" · A NEGRO", " · BLACK") } else { "" }),
+                Bus::Preview => tr("PREVIO", "PREVIEW").into(),
                 Bus::Input(n) => {
                     let signal = match self.slots[n - 1].input.status().0 {
-                        Signal::Lost => " · SIN SEÑAL",
-                        Signal::Connecting => " · CONECTANDO",
+                        Signal::Lost => tr(" · SIN SEÑAL", " · NO SIGNAL"),
+                        Signal::Connecting => tr(" · CONECTANDO", " · CONNECTING"),
                         Signal::Ok | Signal::Empty => "",
                     };
                     format!("{n}  {}{signal}", self.show.inputs[n - 1].name)
@@ -822,7 +824,7 @@ impl Engine {
                     name: k.name.clone(),
                     inputs: k.inputs.iter().filter(|i| i.source != Default::default()).count(),
                     titles: k.mixer.titles.list.len(),
-                    program: k.inputs.get(k.mixer.program - 1).map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Entrada {}", k.mixer.program)),
+                    program: k.inputs.get(k.mixer.program - 1).map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| t!("Entrada {}", "Input {}", k.mixer.program)),
                 })
                 .collect(),
             remote: RemoteState {
@@ -926,7 +928,7 @@ impl Engine {
             }
             Command::Logo { on } => {
                 if on && m.logo.config.path.is_none() {
-                    return Err("falta elegir la imagen del logotipo".into());
+                    return Err(tr("falta elegir la imagen del logotipo", "the logo image has not been chosen").into());
                 }
                 (m.logo.on, m.logo.preview) = (on, false);
             }
@@ -937,7 +939,7 @@ impl Engine {
             }
             Command::SetInput { input, name, source } => {
                 if !(1..=INPUTS).contains(&input) {
-                    return Err(format!("no existe la entrada {input}"));
+                    return Err(t!("no existe la entrada {input}", "there is no input {input}"));
                 }
                 self.set_input(input - 1, InputConfig { name: name.chars().take(NAME_CHARS).collect(), source });
             }
@@ -946,7 +948,7 @@ impl Engine {
             Command::SaveMemory { memory, name } => {
                 let i = memory.map(|n| self.memory(n)).transpose()?;
                 if i.is_none() && self.show.memories.len() >= MEMORIES {
-                    return Err(format!("caben {MEMORIES} presets como mucho"));
+                    return Err(t!("caben {MEMORIES} presets como mucho", "there is room for {MEMORIES} presets at most"));
                 }
                 let name = match (tidy(&name), i) {
                     (n, _) if !n.is_empty() => n,
@@ -976,7 +978,7 @@ impl Engine {
                 let i = self.memory(memory)?;
                 let name = tidy(&name);
                 if name.is_empty() {
-                    return Err("el preset necesita un nombre".into());
+                    return Err(tr("el preset necesita un nombre", "the preset needs a name").into());
                 }
                 Arc::make_mut(&mut self.show.memories[i]).name = name;
             }
@@ -994,7 +996,7 @@ impl Engine {
             }
             Command::SetNdi { bus, on } => {
                 if on && self.finder.is_none() {
-                    return Err("este equipo no tiene la librería de NDI".into());
+                    return Err(tr("este equipo no tiene la librería de NDI", "this computer does not have the NDI library").into());
                 }
                 self.show.ndi.retain(|b| *b != bus);
                 if on {
@@ -1004,7 +1006,7 @@ impl Engine {
             }
             Command::SetAudio { channel, audio } => {
                 let mut new = self.show.audio.clone();
-                *channel.checked_sub(1).and_then(|i| new.channels.get_mut(i)).ok_or_else(|| format!("no existe el canal de sonido {channel}"))? = audio;
+                *channel.checked_sub(1).and_then(|i| new.channels.get_mut(i)).ok_or_else(|| t!("no existe el canal de sonido {channel}", "there is no sound channel {channel}"))? = audio;
                 self.set_sound(new)?;
             }
             Command::Master { gain_db, mute } => {
@@ -1033,7 +1035,7 @@ impl Engine {
             Command::Stream { on } => {
                 let s = &self.show.stream;
                 if on && s.server.is_empty() {
-                    return Err("falta la dirección del servidor de emisión".into());
+                    return Err(tr("falta la dirección del servidor de emisión", "the streaming server's address is missing").into());
                 }
                 let to = Where::Net(s.url(), s.key.clone(), s.kbps);
                 let mut take = self.stream.take();
@@ -1044,7 +1046,7 @@ impl Engine {
             Command::SetRecording { config } => {
                 let dir = config.dir.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
                 if dir.as_ref().is_some_and(|d| !d.starts_with('/')) {
-                    return Err("la carpeta tiene que ir con la ruta completa".into());
+                    return Err(tr("la carpeta tiene que ir con la ruta completa", "the folder has to be a full path").into());
                 }
                 // Only when it changes: with the folder gone, the quality can still be set.
                 if let Some(d) = dir.as_ref().filter(|d| Some(*d) != self.show.record.dir.as_ref()) {
@@ -1062,10 +1064,10 @@ impl Engine {
             }
             Command::SetFormat { format } => {
                 if format != self.show.format && self.film.is_some() {
-                    return Err("no se puede cambiar el formato mientras se graba o se emite".into());
+                    return Err(tr("no se puede cambiar el formato mientras se graba o se emite", "the format cannot be changed while recording or streaming").into());
                 }
                 if !format.valid() {
-                    return Err("formato no válido".into());
+                    return Err(tr("formato no válido", "invalid format").into());
                 }
                 if format != self.show.format {
                     self.show.format = format;
@@ -1077,7 +1079,7 @@ impl Engine {
                 std::thread::spawn(move || {
                     // First, the cards: they are what the mixer is for, and not a webcam.
                     let cards = decklink::cards().iter().filter(|c| c.input).map(|c| {
-                        let how = if c.detects { "Detecta sola la señal que recibe" } else { "Solo recibe el formato de la mesa" };
+                        let how = if c.detects { tr("Detecta sola la señal que recibe", "Detects the incoming signal by itself") } else { tr("Solo recibe el formato de la mesa", "Only receives the mixer's format") };
                         Device { name: c.name.clone(), path: c.path(), formats: vec![how.into()] }
                     });
                     let found = cards.chain(pixelswitch_hw::probe_capture().into_iter().filter_map(|d| Some(Device { name: d.name, path: d.path?, formats: d.formats }))).collect();
@@ -1095,7 +1097,12 @@ impl Engine {
             Command::Thumb { path } => self.thumbs.ask(id, path),
             // It is only heard from those who have not come in.
             Command::Login { .. } | Command::SetRemote { .. } => {}
-            Command::Quit => return Err("el motor solo se apaga desde su propio equipo".into()),
+            Command::Language { english } => {
+                if self.clients.get(&id).is_some_and(Client::local) {
+                    pixelswitch_proto::idioma::set_english(english);
+                }
+            }
+            Command::Quit => return Err(tr("el motor solo se apaga desde su propio equipo", "the engine can only be turned off from its own computer").into()),
             Command::View { bus } => {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.view = bus;
@@ -1107,11 +1114,11 @@ impl Engine {
 
     fn set_remote(&mut self, id: u64, open: bool, lock: Option<Lock>) -> Result<(), String> {
         if !self.clients.get(&id).is_some_and(Client::local) {
-            return Err("el control por red solo se cambia desde el propio equipo de la mesa".into());
+            return Err(tr("el control por red solo se cambia desde el propio equipo de la mesa", "network control can only be changed from the mixer's own computer").into());
         }
         let new = Remote { open, lock: lock.or_else(|| self.show.remote.lock.clone()) };
         if open && new.lock.is_none() {
-            return Err("para abrir el control a la red hace falta una contraseña".into());
+            return Err(tr("para abrir el control a la red hace falta una contraseña", "a password is needed to open the control to the network").into());
         }
         self.control.set(&new)?;
         // With the password before this one, or with the door closed, nobody stays.
@@ -1126,18 +1133,18 @@ impl Engine {
 
     /// Its place, from its number.
     fn memory(&self, n: usize) -> Result<usize, String> {
-        n.checked_sub(1).filter(|i| *i < self.show.memories.len()).ok_or_else(|| format!("no existe el preset {n}"))
+        n.checked_sub(1).filter(|i| *i < self.show.memories.len()).ok_or_else(|| t!("no existe el preset {n}", "there is no preset {n}"))
     }
 
     /// To another page of a PDF: `to` says which, from the one it is at.
     fn turn(&mut self, input: Option<usize>, to: impl Fn(usize) -> i64) -> Result<(), String> {
-        let n = input.or_else(|| self.state().document()).ok_or("ninguna entrada es un PDF")?;
-        let i = n.checked_sub(1).filter(|i| *i < self.slots.len()).ok_or_else(|| format!("no existe la entrada {n}"))?;
+        let n = input.or_else(|| self.state().document()).ok_or(tr("ninguna entrada es un PDF", "no input is a PDF"))?;
+        let i = n.checked_sub(1).filter(|i| *i < self.slots.len()).ok_or_else(|| t!("no existe la entrada {n}", "there is no input {n}"))?;
         let mut config = self.show.inputs[i].clone();
-        let Kind::Pdf { page, .. } = &mut config.source else { return Err(format!("la entrada {n} no es un PDF")) };
+        let Kind::Pdf { page, .. } = &mut config.source else { return Err(t!("la entrada {n} no es un PDF", "input {n} is not a PDF")) };
         let pages = self.slots[i].input.pages();
         if pages == 0 {
-            return Err("el PDF todavía no está abierto".into());
+            return Err(tr("el PDF todavía no está abierto", "the PDF is not open yet").into());
         }
         // The one there was may have had more.
         *page = to((*page).clamp(1, pages)).clamp(1, pages as i64) as usize;
@@ -1166,7 +1173,7 @@ impl Engine {
     fn roll(&mut self, take: &mut Option<Take>, on: bool, to: Where) -> Result<(), String> {
         match (take.as_ref().filter(|t| !t.over()), on) {
             (Some(t), false) => t.stop(),
-            (Some(t), true) if t.state().finishing => return Err("la anterior todavía se está cerrando".into()),
+            (Some(t), true) if t.state().finishing => return Err(tr("la anterior todavía se está cerrando", "the previous one is still closing").into()),
             (None, true) => {
                 let film = self.film.get_or_insert_with(|| Film::start(&self.gpu, &self.program, self.show.format));
                 *take = Some(Take::start(to, self.show.format, film.reel(), self.sound.tap()));
@@ -1179,7 +1186,7 @@ impl Engine {
     fn set_sound(&mut self, mut new: Audio) -> Result<(), String> {
         show::repair(&mut new);
         if howls(&new) {
-            return Err("ese canal escucha la propia salida de la mesa: se acoplaría".into());
+            return Err(tr("ese canal escucha la propia salida de la mesa: se acoplaría", "that channel listens to the mixer's own output: it would feed back").into());
         }
         self.sound.set(&new);
         self.show.audio = new;
