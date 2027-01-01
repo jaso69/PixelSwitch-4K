@@ -35,6 +35,9 @@ fn parse(text: &str) -> Vec<Title> {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).map(split).collect()
 }
 
+/// Width of the preview button: the word is longer in English.
+const PREVIEW: f32 = 88.0;
+
 fn button(ui: &mut Ui, text: &str, width: f32, lit: Option<Color32>) -> bool {
     let ink = if lit.is_some() { Color32::WHITE } else { theme::TEXT };
     ui.add_sized([width, 32.0], egui::Button::new(RichText::new(text).color(ink)).truncate().fill(lit.unwrap_or(theme::KEY))).clicked()
@@ -69,7 +72,7 @@ pub fn row(app: &mut App, ui: &mut Ui, s: &State) -> bool {
             app.send(Command::Title { title: (!on).then_some(n) });
         }
         let look = t.preview.is_some();
-        if button(ui, tr("Previo", "Preview"), 74.0, look.then_some(theme::GREEN)) && (now.is_some() || look) {
+        if button(ui, tr("Previo", "Preview"), PREVIEW, look.then_some(theme::GREEN)) && (now.is_some() || look) {
             app.send(Command::TitlePreview { title: (!look).then_some(n) });
         }
         if button(ui, "Logo", 62.0, (s.logo.on || s.logo.level > 0.0).then_some(theme::RED)) {
@@ -133,7 +136,7 @@ fn list(app: &mut App, ui: &mut Ui, s: &State) {
         for (i, title) in list.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.add_sized([24.0, 30.0], egui::Label::new(RichText::new((i + 1).to_string()).color(theme::MUTED)));
-                let room = ((ui.available_width() - 84.0 - 74.0 - 62.0 - 36.0 - 60.0) / 2.0).max(80.0);
+                let room = ((ui.available_width() - 84.0 - PREVIEW - 62.0 - 36.0 - 60.0) / 2.0).max(80.0);
                 ui.add(TextEdit::singleline(&mut title.name).hint_text(tr("Nombre", "Name")).desired_width(room).char_limit(TITLE_CHARS));
                 ui.add(TextEdit::singleline(&mut title.role).hint_text(tr("Cargo", "Position")).desired_width(room).char_limit(TITLE_CHARS));
                 let on = t.air.as_ref() == Some(&*title);
@@ -141,7 +144,7 @@ fn list(app: &mut App, ui: &mut Ui, s: &State) {
                     app.send(Command::Title { title: (!on).then_some(i + 1) });
                 }
                 let look = t.preview.as_ref() == Some(&*title);
-                if button(ui, tr("Previo", "Preview"), 74.0, look.then_some(theme::GREEN)) {
+                if button(ui, tr("Previo", "Preview"), PREVIEW, look.then_some(theme::GREEN)) {
                     app.send(Command::TitlePreview { title: (!look).then_some(i + 1) });
                 }
                 if ui.add_enabled(i > 0, egui::Button::new(tr("Subir", "Up"))).on_hover_text(tr("Un puesto más arriba", "One place up")).clicked() {
@@ -266,7 +269,7 @@ fn logo(app: &mut App, ui: &mut Ui, s: &State) {
                 if button(ui, if s.logo.on { tr("Quitar", "Remove") } else { tr("Al aire", "On air") }, 82.0, (s.logo.on || s.logo.level > 0.0).then_some(theme::RED)) {
                     app.send(Command::Logo { on: !s.logo.on });
                 }
-                if button(ui, tr("Previo", "Preview"), 74.0, s.logo.preview.then_some(theme::GREEN)) {
+                if button(ui, tr("Previo", "Preview"), PREVIEW, s.logo.preview.then_some(theme::GREEN)) {
                     app.send(Command::LogoPreview { on: !s.logo.preview });
                 }
                 ui.add(egui::Label::new(files::stem(p)).truncate()).on_hover_text(p);

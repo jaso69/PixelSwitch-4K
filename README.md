@@ -19,8 +19,8 @@ Part of [StudioAV-OS](https://studioav-os.com/en/), a Linux distribution for aud
 ## Instalar
 
 ```sh
-sudo apt install ./dist/pixelswitch_0.18.0_amd64.deb            # Ubuntu 26.04
-sudo dnf install ./dist/pixelswitch-0.18.0-1.fc44.x86_64.rpm    # Fedora 44
+sudo apt install ./dist/pixelswitch_0.18.1_amd64.deb            # Ubuntu 26.04
+sudo dnf install ./dist/pixelswitch-0.18.1-1.fc44.x86_64.rpm    # Fedora 44
 ```
 
 Se abre desde el menú de aplicaciones: «PixelSwitch 4K». Los paquetes se hacen con
